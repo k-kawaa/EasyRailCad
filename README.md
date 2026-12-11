@@ -1,4 +1,4 @@
-# EasyLiteCad
+# EasyRailCad
 
 部屋・家具・レイアウトボードを実寸 mm で作図し、TOMIXレールを配置する日本語のブラウザCADです。Vanilla TypeScript、Vite、Canvas 2D、IndexedDBを使用します。
 
@@ -102,4 +102,6 @@ PDFの自動縮尺、継ぎ目、部品表、文字の配置・編集は、`npm 
 ツールバーの変更後に `npm test`（12件）、`npm run build`、`node .check/cad-toolbar.mjs` を実行しました。Windows版ヘッドレスChromeで、デスクトップ幅の40 pxボタン、390 px幅の44 pxボタンと横スクロール、出力・文字・パネルの操作を確認しました。
 
 左右パネルの変更後に `npm test`（12件）、`npm run build`、`node .check/side-panels.mjs` を実行しました。Windows版ヘッドレスChromeでライブラリの切替と部品詳細、部品の複製、レイヤーの表示・ロック、切替後のキーボードフォーカスを確認しました。
+
+EasyRailCadへの名称変更後に `npm test`（12件）と `npm run build` を実行し、配布用HTMLとPWAのマニフェストに新名称が反映されていることを確認しました。
 
