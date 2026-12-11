@@ -7,7 +7,7 @@ type TrackDrawing = { center: Track[]; rails: Track[]; gauge: number }
 export type Drawing = { entity: Entity; layer: Layer; items: Primitive[]; bounds: Bounds; track?: TrackDrawing }
 
 // Display only. Actual ballast dimensions depend on the product.
-const ballastWidth = (gauge: number) => gauge * 1.85
+export const ballastWidth = (gauge: number) => gauge * 1.85
 
 export function drawings(project: Project): Drawing[] {
   const layers=new Map(project.layers.map(layer=>[layer.id,layer]))
@@ -73,10 +73,8 @@ function paintSteel(ctx: CanvasRenderingContext2D,view: View,track: TrackDrawing
   const detailed=track.gauge*view.zoom>=2.4
   strokeTrack(ctx,view,detailed?track.rails:track.center,detailed?1.1:1.25,style.rail)
 }
-function paintSleepers(ctx: CanvasRenderingContext2D,view: View,track: TrackDrawing) {
-  if(track.gauge*view.zoom<7)return
+export function forEachSleeper(track: TrackDrawing, visit:(a:Point,b:Point)=>void) {
   const half=track.gauge*.64
-  ctx.beginPath()
   for(const segment of track.center){
     const length=segment.kind==='line'?distance(segment.a,segment.b):Math.abs(radians(segment.sweep))*segment.radius
     const count=Math.min(96,Math.floor(length/(track.gauge*.85)))
@@ -86,10 +84,17 @@ function paintSleepers(ctx: CanvasRenderingContext2D,view: View,track: TrackDraw
       const direction=segment.kind==='line'?angle:segment.start+segment.sweep*t
       const center=segment.kind==='line'?add(segment.a,scale(sub(segment.b,segment.a),t)):arcPoint(segment,direction)
       const offset=polar(half,direction)
-      const a=view.screen(sub(center,offset)),b=view.screen(add(center,offset))
-      ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y)
+      visit(sub(center,offset),add(center,offset))
     }
   }
+}
+function paintSleepers(ctx: CanvasRenderingContext2D,view: View,track: TrackDrawing) {
+  if(track.gauge*view.zoom<7)return
+  ctx.beginPath()
+  forEachSleeper(track,(from,to)=>{
+    const a=view.screen(from),b=view.screen(to)
+    ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y)
+  })
   ctx.lineWidth=1
   ctx.strokeStyle='#111b24a6'
   ctx.stroke()

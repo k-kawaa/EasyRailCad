@@ -5,7 +5,7 @@ import { View, alignmentGuides, angleError, arcPoint, distance, line } from '../
 import { History, emptyLibrary, emptyProject, locatedPorts, origin, primitives } from '../src/model.ts'
 import { aligned, connectPlacement, mate, portKey, retainedConnections, snapTargets } from '../src/rails.ts'
 import { parseLibrary, parsePart, parseProject } from '../src/validation.ts'
-import { csv, exportItems, orientedPaper, paperBounds, partCounts, plan, pointsPerMm, segments, svg } from '../src/export.ts'
+import { csv, exportItems, inBounds, limits, orientedPaper, paperBounds, partCounts, plan, pointsPerMm, segments, svg } from '../src/export.ts'
 import { pdf } from '../src/pdf.ts'
 
 const readRails = name => JSON.parse(readFileSync(new URL('../data/rails/'+name+'.json',import.meta.url),'utf8'))
@@ -153,9 +153,33 @@ test('rail joints produce one export marker per visible connection and counts in
   const source={...emptyProject(),entities:[a,b,entity('third',find('C541-15(F)'))],
     connections:[{a:{entity:'a',port:'B'},b:{entity:'b',port:'A'}}]}
   const withJoints=exportItems(source,undefined,true,false,true)
-  assert.equal(withJoints.length,4)
-  near(withJoints[3].shape.a.x,140);near(withJoints[3].shape.b.x,140)
-  assert.equal(exportItems(source,new Set(['a']),true,false,true).length,1)
+  assert.equal(withJoints.length,exportItems(source,undefined,true,false,false).length+1)
+  near(withJoints.at(-1).shape.a.x,140);near(withJoints.at(-1).shape.b.x,140)
+  const selected=new Set(['a'])
+  assert.deepEqual(exportItems(source,selected,true,false,true),exportItems(source,selected,true,false,false))
   assert.deepEqual(partCounts(source,true).map(row=>[row.model,row.count]),[['C541-15(F)',1],['S140(F)',2]])
+})
+test('print geometry retains the rail footprint, two running rails, furniture and default model labels',()=>{
+  const track=entity('track',find('S140(F)'))
+  const desk={id:'desk',layer:'furniture',pose:origin,geometry:[line({x:60,y:-35},{x:60,y:35})]}
+  const project={...emptyProject(),entities:[desk,track]}
+  const items=exportItems(project)
+  const [outline,bed]=items
+  near(outline.width,9*1.85)
+  assert.ok(bed.width<outline.width)
+  const rails=items.filter(({shape})=>shape.kind==='line'&&
+    Math.abs(shape.a.x)<1e-6&&Math.abs(shape.b.x-140)<1e-6&&Math.abs(shape.a.y)>4)
+  assert.equal(rails.length,2)
+  near(distance(rails[0].shape.a,rails[1].shape.a),9)
+  assert.deepEqual(items.at(-2).shape,desk.geometry[0])
+  assert.equal(items.at(-1).shape.text,'S140(F)')
+  const crop={min:{x:10,y:7},max:{x:30,y:9}}
+  assert.ok(inBounds(items,crop).includes(outline))
+  const bounds=limits(items)
+  assert.match(svg(items,bounds),/stroke-width="16\.65[\d]*"/)
+  assert.match(svg(items,bounds),/>S140\(F\)<\/text>/)
+  const document=pdf(items,orientedPaper(bounds,210,297,10,1,'auto'))
+  assert.match(document,/<53313430284629> Tj/)
+  near(Number(document.match(/([\d.]+) w/)[1]),outline.width*pointsPerMm)
 })
 

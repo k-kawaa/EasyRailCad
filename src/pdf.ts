@@ -1,5 +1,5 @@
 import { radians, type Point } from './geometry.ts'
-import { paperBounds, pointsPerMm, segments, type ExportItem, type Paper } from './export.ts'
+import { exportLineWidth, paperBounds, pointsPerMm, segments, type ExportItem, type Paper } from './export.ts'
 import { embeddedFont } from './pdf-font.ts'
 
 const number=(n:number)=>n.toFixed(7).replace(/\.?0+$/,'')||'0'
@@ -14,9 +14,18 @@ export function pdf(items:ExportItem[],paper:Paper,scaleMark=false,fontFile?:Arr
   if(!font&&texts.some(text=>/[^\x20-\x7e]/.test(text)))
     throw new Error('日本語などを含むPDFには、埋め込み可能な単体TrueTypeフォント（.ttf）を選択してください')
   const lowerLeft={x:bounds.min.x-.4/factor,y:bounds.min.y-.4/factor}
-  let stream=`q ${pos(lowerLeft)} ${number(spanX+.8)} ${number(spanY+.8)} re W n .45 w\n`
-  for(const {shape:p} of items){
-    stream+='0 0 0 RG 0 0 0 rg\n'
+  let stream=`q ${pos(lowerLeft)} ${number(spanX+.8)} ${number(spanY+.8)} re W n 0 J\n`
+  let previousColor='',previousWidth=0
+  for(const {shape:p,color,width=exportLineWidth} of items){
+    if(color!==previousColor){
+      const rgb=[1,3,5].map(i=>number(parseInt(color.slice(i,i+2),16)/255)).join(' ')
+      stream+=`${rgb} RG ${rgb} rg\n`
+      previousColor=color
+    }
+    if(width!==previousWidth){
+      stream+=`${number(width*factor)} w\n`
+      previousWidth=width
+    }
     switch(p.kind){
       case 'line': stream+=`${pos(p.a)} m ${pos(p.b)} l S\n`;break
       case 'arc': {

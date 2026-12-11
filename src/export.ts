@@ -1,28 +1,81 @@
-import { add, arcPoint, boundsOf, dimensionParts, polar, radians, type Arc, type Bounds, type Primitive } from './geometry.ts'
-import { drawings, overlap } from './canvas.ts'
+import { add, angleError, arcPoint, bearing, boundsOf, dimensionParts, distance, line, polar, radians, scale,
+  type Arc, type Bounds, type Primitive } from './geometry.ts'
+import { ballastWidth, drawings, forEachSleeper, overlap } from './canvas.ts'
 import { locatedPorts, type Project } from './model.ts'
 import { jointLines } from './rails.ts'
 
 export const pointsPerMm=72/25.4
-export type ExportItem={shape:Primitive;color:string}
+export type ExportItem={shape:Primitive;color:string;width?:number}
+export const exportLineWidth=.35
 export type Paper={width:number;height:number;margin:number;denominator:number;bounds:Bounds}
 export class PaperOverflow extends Error {}
-export function exportItems(project:Project, ids?:Set<string>, annotations=true, labels=false, joints=false):ExportItem[]{
+export function exportItems(project:Project, ids?:Set<string>, annotations=true, labels=true, joints=false):ExportItem[]{
   const visible=drawings(project).filter(d=>!ids||ids.has(d.entity.id))
-  const result=visible.flatMap(d=>{
-    const items=d.items.flatMap(p=>p.kind==='dimension'?(annotations?dimensionParts(p):[]):
-      p.kind==='text'&&!annotations?[]:[p])
-    if(labels && d.entity.part)items.push({kind:'text',at:d.entity.pose,text:d.entity.part.model||d.entity.part.name,size:7,angle:0})
-    return items.map(shape=>({shape,color:d.layer.color}))
-  })
+  const outlines:ExportItem[]=[], beds:ExportItem[]=[], sleepers:ExportItem[]=[], rails:ExportItem[]=[]
+  const general:ExportItem[]=[], marks:ExportItem[]=[], text:ExportItem[]=[]
+  for(const {track,items,entity} of visible){
+    if(track){
+      const width=ballastWidth(track.gauge)
+      for(const shape of track.center){
+        outlines.push({shape,color:'#78858c',width})
+        beds.push({shape,color:'#dce2e5',width:width*.88})
+      }
+      forEachSleeper(track,(a,b)=>sleepers.push({shape:line(a,b),color:'#879399',width:track.gauge*.13}))
+      for(const shape of track.rails)rails.push({shape,color:'#26323a',width:track.gauge*.095})
+      const model=entity.part?.model.trim()
+      if(labels&&model&&track.center.length)text.push({shape:railLabel(track.center,track.gauge,model),color:'#123c57'})
+    } else for(const item of items){
+      const parts=item.kind==='dimension'?(annotations?dimensionParts(item):[]):
+        item.kind==='text'&&!annotations?[]:[item]
+      for(const shape of parts)(shape.kind==='text'?text:general).push({shape,color:'#394652'})
+    }
+  }
   if(joints) for(const shape of jointLines(project.connections,visible.flatMap(d=>locatedPorts(d.entity))))
-    result.push({shape,color:'#526576'})
-  return result
+    marks.push({shape,color:'#26323a',width:.45})
+  // Furniture and building edges stay visible where they overlap the track footprint.
+  return [...outlines,...beds,...sleepers,...rails,...marks,...general,...text]
+}
+function railLabel(center:(Extract<Primitive,{kind:'line'}>|Arc)[],gauge:number,model:string):Primitive {
+  const length=(p:typeof center[number])=>p.kind==='line'?distance(p.a,p.b):p.radius*Math.abs(radians(p.sweep))
+  const path=center.reduce((longest,p)=>length(p)>length(longest)?p:longest)
+  const size=Math.max(5,Math.min(12,gauge*1.2,length(path)/(Math.max(1,model.length)*.55)))
+  const radial=path.kind==='arc'?path.start+path.sweep/2:0
+  const tangent=path.kind==='arc'?radial+Math.sign(path.sweep)*90:bearing(path.a,path.b)
+  const midpoint=path.kind==='arc'?arcPoint(path,radial):scale(add(path.a,path.b),.5)
+  const heading=angleError(tangent)
+  const angle=heading>90||heading<-90?angleError(heading+180):heading
+  const offset=path.kind==='arc'?radial:angle+90
+  const labelCenter=add(midpoint,polar(ballastWidth(gauge)/2+size*.8,offset))
+  const at=add(labelCenter,add(polar(-model.length*size*.27,angle),polar(-size*.28,angle+90)))
+  return {kind:'text',text:model,size,angle,at}
 }
 export function limits(items:ExportItem[]):Bounds {
-  const bounds=boundsOf(items.map(item=>item.shape))
+  let bounds:Bounds|undefined
+  for(const item of items){
+    const b=itemBounds(item)
+    if(!b)continue
+    if(!bounds){bounds=b;continue}
+    bounds.min.x=Math.min(bounds.min.x,b.min.x);bounds.min.y=Math.min(bounds.min.y,b.min.y)
+    bounds.max.x=Math.max(bounds.max.x,b.max.x);bounds.max.y=Math.max(bounds.max.y,b.max.y)
+  }
   if(!bounds)throw new Error('出力対象の図形がありません')
   return bounds
+}
+function itemBounds({shape,width}:ExportItem) {
+  const b=boundsOf([shape])
+  if(!b||!width)return b
+  // Wide stroke paths use flat ends in every output format.
+  if(shape.kind==='line'){
+    const offset=polar(width/2,bearing(shape.a,shape.b)+90)
+    const x=Math.abs(offset.x),y=Math.abs(offset.y)
+    return {min:{x:b.min.x-x,y:b.min.y-y},max:{x:b.max.x+x,y:b.max.y+y}}
+  }
+  if(shape.kind==='arc'){
+    const radii=[Math.max(0,shape.radius-width/2),shape.radius+width/2]
+    const outer=boundsOf(radii.map(radius=>({...shape,radius})))
+    return outer??b
+  }
+  return b
 }
 export function plan(bounds:Bounds,width:number,height:number,margin:number,denominator:number):Paper {
   const w=bounds.max.x-bounds.min.x, h=bounds.max.y-bounds.min.y
@@ -53,20 +106,21 @@ const esc=(text:string)=>text.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>'
 export function svg(items:ExportItem[],bounds:Bounds) {
   const w=Math.max(.01,bounds.max.x-bounds.min.x),h=Math.max(.01,bounds.max.y-bounds.min.y)
   const x=(x:number)=>x-bounds.min.x,y=(y:number)=>bounds.max.y-y
-  const content=items.map(({shape:p,color})=>{
+  const content=items.map(({shape:p,color,width})=>{
+    const stroke=`stroke="${color}"${width?` stroke-width="${width}"`:''}`
     switch(p.kind){
-      case 'line': return `<path stroke="${color}" d="M${x(p.a.x)} ${y(p.a.y)}L${x(p.b.x)} ${y(p.b.y)}"/>`
+      case 'line': return `<path ${stroke} d="M${x(p.a.x)} ${y(p.a.y)}L${x(p.b.x)} ${y(p.b.y)}"/>`
       case 'point':return `<circle cx="${x(p.at.x)}" cy="${y(p.at.y)}" r=".5" fill="${color}"/>`
       case 'text':return `<text x="${x(p.at.x)}" y="${y(p.at.y)}" transform="rotate(${-p.angle} ${x(p.at.x)} ${y(p.at.y)})" fill="${color}" font-family="sans-serif" font-size="${p.size}">${esc(p.text)}</text>`
       case 'arc': {
         const start=arcPoint(p,p.start), half=arcPoint(p,p.start+p.sweep/2), end=arcPoint(p,p.start+p.sweep)
         const arc=(q:typeof end)=>`A${p.radius} ${p.radius} 0 0 ${p.sweep>0?0:1} ${x(q.x)} ${y(q.y)}`
-        return `<path stroke="${color}" d="M${x(start.x)} ${y(start.y)}${arc(half)}${arc(end)}"/>`
+        return `<path ${stroke} d="M${x(start.x)} ${y(start.y)}${arc(half)}${arc(end)}"/>`
       }
       case 'dimension':return ''
     }
   }).join('\n')
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}mm" height="${h}mm" viewBox="0 0 ${w} ${h}" fill="none" stroke-width=".25">\n${content}\n</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}mm" height="${h}mm" viewBox="0 0 ${w} ${h}" fill="none" stroke-width="${exportLineWidth}" stroke-linecap="butt">\n${content}\n</svg>`
 }
 export function partCounts(project:Project,railsOnly=false) {
   const counts=new Map<string,{manufacturer:string;model:string;name:string;kind:string;count:number}>()
@@ -98,6 +152,6 @@ export function segments(p:Arc) {
   })
 }
 export function inBounds(items:ExportItem[],bounds:Bounds) {
-  return items.filter(item=>{const b=boundsOf([item.shape]);return b&&overlap(b,bounds)})
+  return items.filter(item=>{const b=itemBounds(item);return b&&overlap(b,bounds)})
 }
 

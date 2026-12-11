@@ -1,6 +1,7 @@
 import { View, type Bounds } from './geometry.ts'
 import { fit, paint } from './canvas.ts'
-import { csv, exportItems, inBounds, limits, orientedPaper, paperBounds, PaperOverflow, partCounts, svg } from './export.ts'
+import { csv, exportItems, exportLineWidth, inBounds, limits, orientedPaper, paperBounds, PaperOverflow,
+  partCounts, svg } from './export.ts'
 import { type Project } from './model.ts'
 import { download } from './storage.ts'
 import { button, choices, dialog, element, field, input, numeric } from './ui.ts'
@@ -11,7 +12,7 @@ export function exportDialog(project:Project,selection:Set<string>) {
   const mode=choices([['pdf','PDF'],['svg','SVG'],['csv','部品表 CSV']])
   const range=choices([['all','表示レイヤー全体'],['selected','選択範囲'],['rect','指定矩形']])
   const note=input('checkbox',''), labels=input('checkbox',''), marks=input('checkbox',''), joints=input('checkbox','')
-  note.checked=true;joints.checked=true
+  note.checked=true;labels.checked=true;joints.checked=true
   const paper=choices([...Object.keys(sizes).map(k=>[k,k] as [string,string]),['custom','任意']])
   const orientation=choices([['auto','自動'],['portrait','縦'],['landscape','横']] as const)
   const scaleMode=choices([['fit','用紙に合わせる'],['fixed','縮尺を指定']])
@@ -19,7 +20,7 @@ export function exportDialog(project:Project,selection:Set<string>) {
   const font=input('file','');font.accept='.ttf,font/ttf'
   const coords=[0,0,100,100].map(v=>input('number',v))
   const preview=element('canvas'), info=element('p')
-  preview.width=380;preview.height=180;preview.style.width='100%'
+  preview.width=700;preview.height=350;preview.style.width='100%'
   const fitButton=button('用紙に合わせる',()=>{scaleMode.value='fit';render()})
   info.setAttribute('aria-live','polite')
   function options(){
@@ -49,7 +50,7 @@ export function exportDialog(project:Project,selection:Set<string>) {
     scaleField.hidden=!isPdf||scaleMode.value!=='fixed'
     preview.hidden=!isGeometry
     fitButton.hidden=true
-    ctx.fillStyle=isPdf?'#e4eaf0':'#121c24';ctx.fillRect(0,0,preview.width,preview.height)
+    ctx.fillStyle=isPdf?'#e4eaf0':'#fff';ctx.fillRect(0,0,preview.width,preview.height)
     try{
       if(mode.value==='csv'){info.textContent='図面全体の部品を製品別に集計します';return}
       const {bounds,items}=options()
@@ -70,7 +71,10 @@ export function exportDialog(project:Project,selection:Set<string>) {
       const a=view.screen(bounds.min),b=view.screen(bounds.max)
       ctx.save()
       ctx.beginPath();ctx.rect(a.x-1,b.y-1,b.x-a.x+2,a.y-b.y+2);ctx.clip()
-      for(const item of items)paint(ctx,view,[item.shape],isPdf?'#17242d':item.color)
+      for(const item of items){
+        ctx.lineWidth=(item.width??exportLineWidth)*view.zoom
+        paint(ctx,view,[item.shape],item.color)
+      }
       ctx.restore()
     }catch(error){
       info.textContent=error instanceof Error?error.message:String(error)
@@ -79,7 +83,7 @@ export function exportDialog(project:Project,selection:Set<string>) {
   }
   const coordinateFields=coords.map((c,i)=>field(['最小 X','最小 Y','最大 X','最大 Y'][i],c))
   const rangeField=field('出力範囲',range)
-  const geometryFields=[rangeField,field('寸法・注記',note),field('部品名・型番',labels),field('レールの継ぎ目',joints)]
+  const geometryFields=[rangeField,field('寸法・注記',note),field('レールの型番',labels),field('レールの継ぎ目',joints)]
   const paperFields=[field('用紙',paper),field('方向',orientation),field('余白 (mm)',margin),
     field('縮尺',scaleMode),field('用紙上の50 mm検証線',marks),
     field('PDFの日本語用フォント（埋め込み可能な .ttf）',font)]
