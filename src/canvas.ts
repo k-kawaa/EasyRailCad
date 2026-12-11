@@ -5,6 +5,7 @@ import { checkTrack, endpointKey, jointLines, PortIndex } from './rails.ts'
 type Track = Line | Arc
 type TrackDrawing = { center: Track[]; rails: Track[]; gauge: number }
 export type Drawing = { entity: Entity; layer: Layer; items: Primitive[]; bounds: Bounds; track?: TrackDrawing }
+type DragPreview = { ids:Set<string>; items:Drawing[]; joints:Line[]; delta:Point }
 
 // Display only. Actual ballast dimensions depend on the product.
 export const ballastWidth = (gauge: number) => gauge * 1.85
@@ -150,11 +151,13 @@ export class Surface {
   mark?: Point
   connectionCandidates: Point[]=[]
   box?: Bounds
+  dragPreview?: DragPreview
   grid=true
   showPorts=false
   showJoints=true
   trackCheck?: ReturnType<typeof checkTrack>
   private joints: Line[]=[]
+  private connections:Project['connections']=[]
   private frame=0
   private queuedPreview?:()=>void
   private baseState:unknown[]=[]
@@ -176,7 +179,8 @@ export class Surface {
     this.items=drawings(project)
     this.ports=this.items.flatMap(item=>locatedPorts(item.entity))
     this.portIndex=new PortIndex(this.ports)
-    this.joints=jointLines(project.connections,this.ports)
+    this.connections=project.connections
+    this.joints=jointLines(this.connections,this.ports)
     this.alignmentPoints= [
       ...this.ports.map(port=>port.at),
       ...this.items.flatMap(({entity,items,track})=>{
@@ -193,6 +197,13 @@ export class Surface {
     this.request()
   }
   portsNear(at:Point,radius:number) { return this.portIndex.near(at,radius) }
+  beginDrag(ids:Set<string>) {
+    this.dragPreview={
+      ids,items:this.items.filter(item=>ids.has(item.entity.id)),
+      joints:jointLines(this.connections,this.ports.filter(port=>ids.has(port.entity))),
+      delta:{x:0,y:0},
+    }
+  }
   request() {
     if(this.frame)return
     this.frame=requestAnimationFrame(()=>{
@@ -215,7 +226,8 @@ export class Surface {
     }
     const width=Math.round(w*dpr), height=Math.round(h*dpr)
     if(canvas.width!==width||canvas.height!==height) {canvas.width=width;canvas.height=height}
-    const state=[this.items,this.trackCheck,view.x,view.y,view.zoom,w,h,dpr,this.grid,this.showJoints,this.showPorts]
+    const state=[this.items,this.trackCheck,this.dragPreview?.ids,view.x,view.y,view.zoom,w,h,dpr,
+      this.grid,this.showJoints,this.showPorts]
     const changedSelection=this.selected.size!==this.baseSelection.size||
       [...this.selected].some(id=>!this.baseSelection.has(id))
     if(changedSelection||state.some((value,index)=>value!==this.baseState[index])){
@@ -228,10 +240,28 @@ export class Surface {
     }
     ctx.setTransform(dpr,0,0,dpr,0,0)
     ctx.clearRect(0,0,w,h)
-    this.drawOverlay()
+    this.drawOverlay(w,h)
+  }
+  private paintDrawings(ctx:CanvasRenderingContext2D,view:View,items:Drawing[],visible:Bounds,excluded?:Set<string>,moving=false) {
+    const tracks: {track: TrackDrawing; style: TrackStyle}[]=[]
+    for(const item of items)if(!excluded?.has(item.entity.id)&&overlap(item.bounds,visible)) {
+      const selected=moving||this.selected.has(item.entity.id)
+      if(item.track){
+        const style=selected?selectedTrack:{...trackStyle,outline:item.layer.color}
+        tracks.push({track:item.track,style})
+      } else {
+        ctx.lineWidth=selected?2:1
+        paint(ctx,view,item.items,selected?'#ffe086':item.layer.color)
+      }
+    }
+    for(const {track,style} of tracks)paintBallast(ctx,view,track,true,style,false)
+    for(const {track,style} of tracks)paintBallast(ctx,view,track,false,style,false)
+    for(const {track} of tracks)paintSleepers(ctx,view,track)
+    for(const {track,style} of tracks)paintSteel(ctx,view,track,style)
   }
   private drawBase(w:number,h:number) {
     const {baseCtx:ctx,view}=this
+    const excluded=this.dragPreview?.ids
     ctx.fillStyle='#121c24';ctx.fillRect(0,0,w,h)
     const visible={min:view.world({x:-6,y:h+6}),max:view.world({x:w+6,y:-6})}
     if (this.grid) {
@@ -245,24 +275,10 @@ export class Surface {
     }
     ctx.strokeStyle='#425565';ctx.beginPath()
     ctx.moveTo(0,view.y);ctx.lineTo(w,view.y);ctx.moveTo(view.x,0);ctx.lineTo(view.x,h);ctx.stroke()
-    const tracks: {track: TrackDrawing; style: TrackStyle}[]=[]
-    for(const item of this.items)if(overlap(item.bounds,visible)) {
-      const selected=this.selected.has(item.entity.id)
-      if(item.track){
-        const style=selected?selectedTrack:{...trackStyle,outline:item.layer.color}
-        tracks.push({track:item.track,style})
-      } else {
-        ctx.lineWidth=selected?2:1
-        paint(ctx,view,item.items,selected?'#ffe086':item.layer.color)
-      }
-    }
-    // Draw the ballast of all visible parts before the rails to keep joins clear.
-    for(const {track,style} of tracks)paintBallast(ctx,view,track,true,style,false)
-    for(const {track,style} of tracks)paintBallast(ctx,view,track,false,style,false)
-    for(const {track} of tracks)paintSleepers(ctx,view,track)
-    for(const {track,style} of tracks)paintSteel(ctx,view,track,style)
+    this.paintDrawings(ctx,view,this.items,visible,excluded)
     if(this.showJoints){
-      const joints=this.joints.filter(joint=>overlap({
+      const baseJoints=excluded?jointLines(this.connections,this.ports.filter(port=>!excluded.has(port.entity))):this.joints
+      const joints=baseJoints.filter(joint=>overlap({
         min:{x:Math.min(joint.a.x,joint.b.x),y:Math.min(joint.a.y,joint.b.y)},
         max:{x:Math.max(joint.a.x,joint.b.x),y:Math.max(joint.a.y,joint.b.y)},
       },visible))
@@ -274,6 +290,7 @@ export class Surface {
       ctx.strokeStyle='#e8bb80b0'
       ctx.beginPath()
       for(const port of this.trackCheck.open){
+        if(excluded?.has(port.entity))continue
         const p=view.screen(port.at)
         if(!inView(p))continue
         ctx.moveTo(p.x+3,p.y);ctx.arc(p.x,p.y,3,0,Math.PI*2)
@@ -281,6 +298,7 @@ export class Surface {
       ctx.stroke()
       ctx.strokeStyle='#ffc46c'
       for(const {a,b} of this.trackCheck.near){
+        if(excluded?.has(a.entity)||excluded?.has(b.entity))continue
         const p=view.screen(a.at),q=view.screen(b.at)
         if(!inView(p)&&!inView(q))continue
         const x=(p.x+q.x)/2,y=(p.y+q.y)/2
@@ -288,14 +306,24 @@ export class Surface {
         ctx.moveTo(x,y-15);ctx.lineTo(x+5,y-6);ctx.lineTo(x-5,y-6);ctx.closePath();ctx.stroke()
       }
     } else if (this.showPorts) for(const port of this.ports) {
+      if(excluded?.has(port.entity))continue
       if(this.occupied.has(endpointKey({entity:port.entity,port:port.id}))) continue
       const at=view.screen(port.at)
       if(at.x<0||at.y<0||at.x>w||at.y>h) continue
       ctx.strokeStyle='#ff9c7e';ctx.strokeRect(at.x-3,at.y-3,6,6)
     }
   }
-  private drawOverlay() {
+  private drawOverlay(w:number,h:number) {
     const {ctx,view}=this
+    if(this.dragPreview){
+      const {items,delta,joints}=this.dragPreview
+      const translated=new View()
+      translated.zoom=view.zoom
+      translated.x=view.x+delta.x*view.zoom;translated.y=view.y-delta.y*view.zoom
+      const visible={min:translated.world({x:-6,y:h+6}),max:translated.world({x:w+6,y:-6})}
+      this.paintDrawings(ctx,translated,items,visible,undefined,true)
+      if(this.showJoints)strokeTrack(ctx,translated,joints,1.4,'#182027')
+    }
     ctx.lineWidth=1
     if(this.previewGauge) paintTrack(ctx,view,trackDrawing(this.preview,this.previewGauge),previewTrack)
     else {

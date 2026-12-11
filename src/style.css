@@ -56,6 +56,7 @@ aside[hidden] { display: none; }
 #viewport canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
 #drawing-base { pointer-events: none; }
 #drawing { touch-action: none; outline-offset: -2px; }
+#drawing.is-dragging { cursor: grabbing; }
 footer { justify-content: space-between; border-top: 1px solid var(--line); min-height: 28px; background: var(--panel); }
 #coords { color: var(--muted); font-variant-numeric: tabular-nums; }
 #track-check { font-size: .92em; font-variant-numeric: tabular-nums; padding: .15rem .45rem; border-left: 2px solid #b68b53; color: #685030; }

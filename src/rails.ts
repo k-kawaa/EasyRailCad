@@ -121,6 +121,20 @@ export function connectPlacement(ports: LocatedPort[], targets: LocatedPort[], o
   }
   return connections
 }
+export function connectedPartIds(ids: ReadonlySet<string>,connections: Connection[]): Set<string> {
+  const neighbors=new Map<string,string[]>()
+  for(const {a,b} of connections){
+    const left=neighbors.get(a.entity),right=neighbors.get(b.entity)
+    if(left)left.push(b.entity)
+    else neighbors.set(a.entity,[b.entity])
+    if(right)right.push(a.entity)
+    else neighbors.set(b.entity,[a.entity])
+  }
+  const all=new Set(ids)
+  // Set iteration visits newly added neighbors without revisiting existing IDs.
+  for(const id of all)for(const neighbor of neighbors.get(id)??[])all.add(neighbor)
+  return all
+}
 export function retainedConnections(project: Project): Connection[] {
   const ports=new Map(project.entities.flatMap(locatedPorts).map(p=>[endpointKey({entity:p.entity,port:p.id}),p]))
   return project.connections.filter(({a,b})=>{

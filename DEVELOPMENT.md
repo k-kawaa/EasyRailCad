@@ -123,3 +123,7 @@ EasyRailCadへの名称変更後に `npm test`（12件）と `npm run build` を
 
 配置プレビューは `node .check/placement-perf-baseline.mjs` と `node .check/placement-perf-after.mjs after` で変更前後を測定しました。Windows版ヘッドレスChrome、1700 × 950 px、DPR 1、レール1000本で、60フレームに360件のポインター移動を送ると、Canvasのストローク呼び出しは180,360回から180回に減りました。変更後、配置済みレールを描き直さずにプレビューを更新できました。入力イベント6件を送る処理の95パーセンタイルは4.4 msから0.2 msでした。実フレームレート、パン、選択時の操作性能は未測定です。`npm test`（16件）、`npm run build`、`node .check/track-check-overlay.mjs` も成功しました。
 
+選択済みの部品をドラッグで移動できるようにし、`npm test`（16件）、`npm run build`、`node .check/drag-selection-release.mjs`、`node .check/placement-after-drag.mjs after` を実行しました。Windows版ヘッドレスChromeで、文字とレールの移動、範囲選択、選択したレール間の接続保持、Undo、Esc、1000本配置時のプレビュー描画を確認しました。
+
+接続済みレールが一式で移動する変更後に `npm test`（17件）、`npm run build`、`node .check/drag-connected-final.mjs` を実行しました。Windows版ヘッドレスChromeで、1本の選択から接続済みの2本をドラッグおよび数値回転して接続が保たれること、接続先をロックすると移動が止まること、Undoと文字移動を確認しました。
+

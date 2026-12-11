@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { View, alignmentGuides, angleError, arcPoint, distance, line, rectangle, rectangleCorners } from '../src/geometry.ts'
 import { History, emptyLibrary, emptyProject, locatedPorts, origin, primitives } from '../src/model.ts'
-import { aligned, checkTrack, connectPlacement, mate, portKey, PortIndex, retainedConnections, snapTargets } from '../src/rails.ts'
+import { aligned, checkTrack, connectedPartIds, connectPlacement, mate, portKey, PortIndex, retainedConnections, snapTargets } from '../src/rails.ts'
 import { parseLibrary, parsePart, parseProject } from '../src/validation.ts'
 import { csv, exportItems, inBounds, limits, orientedPaper, paperBounds, partCounts, plan, pointsPerMm, segments, svg } from '../src/export.ts'
 import { pdf } from '../src/pdf.ts'
@@ -125,6 +125,12 @@ test('editing a connected placement breaks its invalid connection and history re
   assert.deepEqual(history.project.connections,[])
   assert.ok(history.undo());assert.equal(history.project.connections.length,1)
   assert.ok(history.redo());assert.equal(history.project.connections.length,0)
+})
+test('movement includes every physically connected part, while leaving other assemblies alone',()=>{
+  const connection=(a,b)=>({a:{entity:a,port:'B'},b:{entity:b,port:'A'}})
+  const links=[connection('a','b'),connection('b','c'),connection('c','a'),connection('d','e')]
+  assert.deepEqual(connectedPartIds(new Set(['b','note']),links),new Set(['a','b','c','note']))
+  assert.deepEqual(connectedPartIds(new Set(['d']),links),new Set(['d','e']))
 })
 test('track check distinguishes normal open ends from a nearby unconnected joint',()=>{
   const part=find('S140(F)')

@@ -3,7 +3,7 @@ import { add, alignmentGuides, angleError, arcPoint, bearing, boundsOf, distance
   type Point, type Pose, type Primitive } from './geometry.ts'
 import { Surface, fit, overlap } from './canvas.ts'
 import { History, emptyProject, locatedPorts, origin, primitives, uid, type Entity, type Part, type Project } from './model.ts'
-import { checkTrack, compatible, connectPlacement, errors, mate, placePortAt, portKey, retainedConnections,
+import { checkTrack, compatible, connectedPartIds, connectPlacement, errors, mate, placePortAt, portKey, retainedConnections,
   snapReleasePixels, snapTargets } from './rails.ts'
 import { parseProject } from './validation.ts'
 import { jsonDownload, read, selectJson, write } from './storage.ts'
@@ -30,6 +30,9 @@ let points:Point[]=[], cursor:Point={x:0,y:0}, part:Part|undefined, portIndex=0
 let heldTarget:string|undefined, manualTarget:string|undefined
 let ready=false, saveQueue=Promise.resolve(), clipboard:Entity[]=[]
 let moving:{ids:Set<string>;geometry:Primitive[];anchor?:Point}|undefined
+let pointerDrag:{ids:Set<string>;anchor:Point;blocked?:string}|undefined
+const pointers=new Map<number,Point>()
+let gesture=false
 let draftFields:ReturnType<typeof draftProperties>|undefined
 const selected=surface.selected
 const snapOptions={grid:true,end:true,mid:true,center:true,cross:true,port:true}
@@ -48,6 +51,10 @@ function recovery() {
   saveQueue=saveQueue.then(()=>write('recovery',value)).catch(error=>report(`復旧データの保存に失敗しました。${String(error)}`))
 }
 function sync() {
+  if(pointerDrag){
+    clearPointerDrag()
+    gesture=true
+  }
   const ids=new Set(project().entities.filter(editable).map(e=>e.id))
   for(const id of selected) if(!ids.has(id)) selected.delete(id)
   if(!project().layers.some(l=>l.id===layerId)) layerId=project().layers[0].id
@@ -73,6 +80,8 @@ function cancel() {
   surface.clearQueuedPreview()
   points=[];part=undefined;surface.preview=[];surface.mark=undefined;surface.box=undefined
   moving=undefined
+  clearPointerDrag()
+  if(pointers.size)gesture=true
   library.clearSelection()
   surface.previewGauge=undefined
   surface.guides=[]
@@ -244,7 +253,7 @@ function preview(at:Point) {
   if(coords.value!==coordinates)coords.value=coordinates
   surface.request()
 }
-function selectAt(at:Point,extend:boolean) {
+function drawingAt(at:Point) {
   let match=surface.items.findLast(item=>!item.layer.locked &&
     item.items.some(p=>hit(p,at,Math.max(6/surface.view.zoom,(item.track?.gauge??0)*.925))))
   if(!match&&workspace==='draw'){
@@ -255,6 +264,10 @@ function selectAt(at:Point,extend:boolean) {
       if(area!==undefined&&area<=smallest){smallest=area;match=item}
     }
   }
+  return match
+}
+function selectAt(at:Point,extend:boolean) {
+  const match=drawingAt(at)
   const ids=match?.entity.group ? project().entities.filter(e=>e.group===match.entity.group && editable(e)).map(e=>e.id)
     : match ? [match.entity.id]:[]
   const remove=extend && ids.every(id=>selected.has(id))
@@ -262,6 +275,22 @@ function selectAt(at:Point,extend:boolean) {
   for(const id of ids) if(remove) selected.delete(id); else selected.add(id)
   if(workspace==='draw'&&match)showDraftPanel()
   renderProperties();preview(at)
+}
+function moveTargets(selection:ReadonlySet<string>) {
+  const current=project()
+  const ids=connectedPartIds(selection,current.connections)
+  const blocked=current.entities.find(entity=>ids.has(entity.id)&&!editable(entity))
+  const label=blocked?current.layers.find(layer=>layer.id===blocked.layer)?.name:undefined
+  return {ids,blocked:blocked?`接続先の「${label??'レイヤー'}」を表示してロックを解除すると移動できます`:undefined}
+}
+function translateSelection(selection:ReadonlySet<string>,delta:Point) {
+  if(!delta.x&&!delta.y)return
+  const {ids,blocked}=moveTargets(selection)
+  if(blocked){report(blocked);return}
+  const current=project()
+  const entities=current.entities.map(e=>ids.has(e.id)?{...e,pose:{...e.pose,...add(e.pose,delta)}}:e)
+  commit({...current,entities})
+  report('移動しました')
 }
 function finishDrawing(geometry:Primitive[],pose=origin) {
   addEntity(geometry,pose)
@@ -275,8 +304,10 @@ function finishPolyline() {
 function startMove() {
   const items=selection()
   if(!items.length){report('移動する図形を選択してください');return}
+  const {ids,blocked}=moveTargets(selected)
+  if(blocked){report(blocked);return}
   cancel()
-  moving={ids:new Set(items.map(e=>e.id)),geometry:items.flatMap(primitives)}
+  moving={ids,geometry:project().entities.filter(e=>ids.has(e.id)).flatMap(primitives)}
   updateWorkspaceControls()
   report('移動の基準点を指定してください')
 }
@@ -286,9 +317,7 @@ function acceptMove(at:Point) {
   if(!old){moving.anchor=to;preview(at);return}
   const delta=sub(to,old), ids=moving.ids
   cancel()
-  if(delta.x||delta.y)commit({...project(),entities:project().entities.map(e=>
-    ids.has(e.id)&&editable(e)?{...e,pose:{...e.pose,...add(e.pose,delta)}}:e)})
-  report('移動しました')
+  translateSelection(ids,delta)
 }
 function accept(at:Point,extend=false) {
   if(part){
@@ -424,6 +453,7 @@ function edit(command:'delete'|'duplicate'|'group'|'ungroup') {
 function transformSelection() {
   const items=selection()
   if(!items.length) return
+  const chosen=new Set(items.map(item=>item.id))
   const ref=items[0].pose
   const x=input('number',ref.x),y=input('number',ref.y),angle=input('number',ref.angle)
   const layerSelect=choices(project().layers.filter(l=>l.visible&&!l.locked).map(l=>[l.id,l.name] as [string,string]),items[0].layer)
@@ -439,8 +469,11 @@ function transformSelection() {
     ...(length?[field(primitive?.kind==='arc'?'半径 (mm)':'長さ (mm)',length)]:[]),
     ...(width&&depth?[field('幅 (mm)',width),field('奥行 (mm)',depth)]:[])],()=>{
     const a=numeric(angle)-ref.angle, anchor={x:numeric(x),y:numeric(y)}
+    const rigidMove=a!==0||anchor.x!==ref.x||anchor.y!==ref.y
+    const targets=rigidMove?moveTargets(chosen):{ids:chosen,blocked:undefined}
+    if(targets.blocked)throw new Error(targets.blocked)
     const entities=project().entities.map(e=>{
-      if(!selected.has(e.id)) return e
+      if(!targets.ids.has(e.id)) return e
       const offset=place({kind:'point',at:sub(e.pose,ref)},{...anchor,angle:a})
       const pose={...(offset.kind==='point'?offset.at:anchor),angle:e.pose.angle+a}
       let geometry=e.geometry
@@ -458,7 +491,7 @@ function transformSelection() {
           geometry=[line(primitive.a,add(primitive.a,old?scale(delta,n/old):{x:n,y:0}))]
         }
       }
-      return {...e,pose,geometry,layer:changeLayer.checked?layerSelect.value:e.layer}
+      return {...e,pose,geometry,layer:changeLayer.checked&&chosen.has(e.id)?layerSelect.value:e.layer}
     })
     commit({...project(),entities})
   })
@@ -749,8 +782,14 @@ toolbar.append(
     decorateButton(toggle('整列ガイド',value=>{alignParts=value;preview(cursor);if(!part)report(value?'整列ガイド有効。部品の配置時に表示します':'整列ガイド無効')}),'align'),
     decorateButton(toggle('直交',value=>{ortho=value}),'orthogonal')))
 
-const pointers=new Map<number,Point>()
-let start:Point|undefined, last:Point|undefined, pan=false, gesture=false, drag=false
+let start:Point|undefined, last:Point|undefined, pan=false
+function clearPointerDrag() {
+  pointerDrag=undefined
+  if(surface.dragPreview){
+    surface.dragPreview=undefined
+    canvas.classList.remove('is-dragging')
+  }
+}
 const screen=(e:PointerEvent|WheelEvent):Point=>{
   const rect=canvas.getBoundingClientRect();return{x:e.clientX-rect.left,y:e.clientY-rect.top}
 }
@@ -766,11 +805,17 @@ canvas.onpointerdown=e=>{
   if(e.button!==0 && e.button!==1)return
   e.preventDefault();canvas.focus();canvas.setPointerCapture(e.pointerId)
   const p=screen(e);pointers.set(e.pointerId,p)
-  if(pointers.size>1){gesture=true;surface.box=undefined;surface.request();return}
-  start=p;last=p;pan=e.button===1;gesture=false;drag=false
+  if(pointers.size>1){gesture=true;clearPointerDrag();surface.box=undefined;surface.request();return}
+  start=p;last=p;pan=e.button===1;gesture=false
+  clearPointerDrag()
+  if(e.button===0&&e.pointerType!=='touch'&&!e.shiftKey&&tool==='select'&&!part&&!moving&&selected.size){
+    const anchor=surface.view.world(p), hit=drawingAt(anchor)
+    if(hit&&selected.has(hit.entity.id))pointerDrag={...moveTargets(selected),anchor}
+  }
 }
-canvas.onpointermove=e=>{
+function movePointer(e:PointerEvent) {
   const p=screen(e)
+  if(e.pointerType==='mouse'&&e.buttons===0&&pointers.has(e.pointerId))cancelPointer(e)
   if(pointers.has(e.pointerId)){
     const previous=pointers.get(e.pointerId)!
     pointers.set(e.pointerId,p)
@@ -782,26 +827,54 @@ canvas.onpointermove=e=>{
       surface.view.x+=after.x-before.x;surface.view.y+=after.y-before.y
     } else if(!gesture && last && start) {
       if(pan){surface.view.x+=p.x-last.x;surface.view.y+=p.y-last.y}
-      else if(tool==='select'&&!part&&!moving && distance(start,p)>5){
-        drag=true;surface.box=box(surface.view.world(start),surface.view.world(p))
+      else if(tool==='select'&&!part&&!moving&&(surface.dragPreview||surface.box||distance(start,p)>5)){
+        if(pointerDrag){
+          if(pointerDrag.blocked)report(pointerDrag.blocked)
+          else if(!surface.dragPreview){
+            surface.beginDrag(pointerDrag.ids)
+            canvas.classList.add('is-dragging')
+            if(pointerDrag.ids.size>selected.size)report(`接続先も含めて ${pointerDrag.ids.size} 点を移動中`)
+          }
+          if(surface.dragPreview)surface.dragPreview.delta=sub(surface.view.world(p),pointerDrag.anchor)
+        } else surface.box=box(surface.view.world(start),surface.view.world(p))
       }
       last=p
     }
   }
   cursor=surface.view.world(p);surface.requestPreview(previewCursor)
 }
-canvas.onpointerup=e=>{
+function releasePointer(e:PointerEvent) {
   if(!pointers.delete(e.pointerId)||gesture||pan)return
-  const at=surface.view.world(screen(e));cursor=at
-  if(drag && surface.box){
-    const bounds=surface.box
+  const p=screen(e), at=surface.view.world(p);cursor=at
+  const travelled=start!==undefined&&distance(start,p)>5
+  const drag=surface.dragPreview||travelled?pointerDrag:undefined
+  clearPointerDrag()
+  if(drag){
+    if(drag.blocked)report(drag.blocked)
+    else translateSelection(drag.ids,sub(at,drag.anchor))
+    preview(at)
+  } else if(start&&tool==='select'&&!part&&!moving&&(surface.box||travelled)){
+    const bounds=box(surface.view.world(start),at)
     if(!e.shiftKey)selected.clear()
     for(const item of surface.items)if(!item.layer.locked&&overlap(bounds,item.bounds))selected.add(item.entity.id)
     surface.box=undefined;renderProperties();surface.request()
   } else if(part && e.pointerType==='touch')preview(at)
   else safely(()=>accept(at,e.shiftKey))
 }
-canvas.onpointercancel=e=>{pointers.delete(e.pointerId);gesture=true;surface.box=undefined;surface.request()}
+function cancelPointer(e:PointerEvent) {
+  if(!pointers.delete(e.pointerId))return
+  gesture=true;clearPointerDrag();surface.box=undefined;surface.request()
+}
+canvas.onpointermove=movePointer
+window.addEventListener('pointermove',e=>{
+  if(e.target!==canvas&&pointers.has(e.pointerId))movePointer(e)
+})
+window.addEventListener('pointerup',releasePointer)
+window.addEventListener('pointercancel',cancelPointer)
+window.addEventListener('blur',()=>{
+  if(!pointers.size)return
+  pointers.clear();gesture=true;clearPointerDrag();surface.box=undefined;surface.request()
+})
 canvas.onkeydown=e=>{
   const key=e.key.toLowerCase(), modifier=e.ctrlKey||e.metaKey
   let action:(()=>unknown)|undefined
