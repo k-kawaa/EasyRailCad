@@ -1,7 +1,7 @@
 import { View, add, arcPoint, bearing, boundsOf, dimensionParts, distance, polar, radians, scale, sub,
   type Arc, type Bounds, type Line, type Point, type Primitive } from './geometry.ts'
 import { primitives, locatedPorts, type Entity, type Layer, type Project } from './model.ts'
-import { endpointKey, jointLines } from './rails.ts'
+import { checkTrack, endpointKey, jointLines } from './rails.ts'
 type Track = Line | Arc
 type TrackDrawing = { center: Track[]; rails: Track[]; gauge: number }
 export type Drawing = { entity: Entity; layer: Layer; items: Primitive[]; bounds: Bounds; track?: TrackDrawing }
@@ -152,6 +152,7 @@ export class Surface {
   grid=true
   showPorts=false
   showJoints=true
+  trackCheck?: ReturnType<typeof checkTrack>
   private joints: Line[]=[]
   private frame=0
   private initialized=false
@@ -233,7 +234,25 @@ export class Surface {
       strokeTrack(ctx,view,joints,1.4,'#182027')
     }
     ctx.lineWidth=1
-    if (this.showPorts) for(const port of this.ports) {
+    if(this.trackCheck){
+      const inView=(p:Point)=>p.x>=-12&&p.x<=w+12&&p.y>=-12&&p.y<=h+12
+      ctx.strokeStyle='#e8bb80b0'
+      ctx.beginPath()
+      for(const port of this.trackCheck.open){
+        const p=view.screen(port.at)
+        if(!inView(p))continue
+        ctx.moveTo(p.x+3,p.y);ctx.arc(p.x,p.y,3,0,Math.PI*2)
+      }
+      ctx.stroke()
+      ctx.strokeStyle='#ffc46c'
+      for(const {a,b} of this.trackCheck.near){
+        const p=view.screen(a.at),q=view.screen(b.at)
+        if(!inView(p)&&!inView(q))continue
+        const x=(p.x+q.x)/2,y=(p.y+q.y)/2
+        ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y)
+        ctx.moveTo(x,y-15);ctx.lineTo(x+5,y-6);ctx.lineTo(x-5,y-6);ctx.closePath();ctx.stroke()
+      }
+    } else if (this.showPorts) for(const port of this.ports) {
       if(this.occupied.has(endpointKey({entity:port.entity,port:port.id}))) continue
       const at=view.screen(port.at)
       if(at.x<0||at.y<0||at.x>w||at.y>h) continue

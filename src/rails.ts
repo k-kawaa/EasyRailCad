@@ -20,6 +20,34 @@ export function placePortAt(at: Point, local: Port, angle: number): Pose {
   return { ...sub(at,transform(local.at,{...origin,angle})), angle }
 }
 export const portKey = (port: LocatedPort) => endpointKey({entity:port.entity,port:port.id})
+export function checkTrack(ports: LocatedPort[], occupied: Set<string>) {
+  const open=ports.filter(port=>!occupied.has(portKey(port)))
+  const gapLimit=5, angleLimit=15
+  const cell=(x:number,y:number)=>`${x},${y}`
+  const cells=new Map<string,LocatedPort[]>()
+  for(const port of open){
+    const key=cell(Math.floor(port.at.x/gapLimit),Math.floor(port.at.y/gapLimit))
+    const bucket=cells.get(key)
+    if(bucket)bucket.push(port)
+    else cells.set(key,[port])
+  }
+  const near:{a:LocatedPort;b:LocatedPort}[]=[], paired=new Set<LocatedPort>()
+  for(const a of open){
+    if(paired.has(a)||!a.standard)continue
+    const x=Math.floor(a.at.x/gapLimit),y=Math.floor(a.at.y/gapLimit)
+    let best:LocatedPort|undefined, shortest=gapLimit
+    for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++){
+      for(const b of cells.get(cell(x+dx,y+dy))??[]){
+        if(paired.has(b)||!compatible(a,b))continue
+        const error=errors(a,b)
+        if(error.distance>shortest||error.angle>angleLimit)continue
+        best=b;shortest=error.distance
+      }
+    }
+    if(best){near.push({a,b:best});paired.add(a);paired.add(best)}
+  }
+  return {open,near}
+}
 export function jointLines(connections: Connection[], ports: LocatedPort[]) {
   const byKey=new Map(ports.map(port=>[portKey(port),port]))
   return connections.flatMap(({a,b})=>{

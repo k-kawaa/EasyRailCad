@@ -55,6 +55,8 @@ aside[hidden] { display: none; }
 #drawing { display: block; flex: 1; min-width: 0; width: 0; height: 100%; touch-action: none; outline-offset: -2px; }
 footer { justify-content: space-between; border-top: 1px solid var(--line); min-height: 28px; background: var(--panel); }
 #coords { color: var(--muted); font-variant-numeric: tabular-nums; }
+#track-check { font-size: .92em; font-variant-numeric: tabular-nums; padding: .15rem .45rem; border-left: 2px solid #b68b53; color: #685030; }
+#track-check.has-near { color: #7e4708; background: #fff1d9; border-color: #ca831e; }
 input, select, textarea, button { font: inherit; color: inherit; border: 1px solid #b9c9d5; border-radius: 3px; background: #f7f9fb; padding: .35rem .5rem; }
 button { cursor: pointer; }
 button[aria-pressed=true], button:not(:disabled):hover { background: var(--active); }
@@ -121,6 +123,7 @@ dialog::backdrop { background: #0008; }
 .part-actions.is-favorite { color: #806000; }
 .part:focus-visible, .part-actions:focus-visible { outline-offset: -2px; }
 @media (max-width: 850px) {
+  footer { flex-wrap: wrap; gap: .3rem .65rem; }
   aside { position: absolute; z-index: 1; inset-block: 0; box-shadow: 0 0 0 1px #526977; max-width: 75vw; }
   #properties { right: 0; }
   header { display: grid; align-items: start; gap: .3rem; }

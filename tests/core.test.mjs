@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { View, alignmentGuides, angleError, arcPoint, distance, line, rectangle, rectangleCorners } from '../src/geometry.ts'
 import { History, emptyLibrary, emptyProject, locatedPorts, origin, primitives } from '../src/model.ts'
-import { aligned, connectPlacement, mate, portKey, retainedConnections, snapTargets } from '../src/rails.ts'
+import { aligned, checkTrack, connectPlacement, mate, portKey, retainedConnections, snapTargets } from '../src/rails.ts'
 import { parseLibrary, parsePart, parseProject } from '../src/validation.ts'
 import { csv, exportItems, inBounds, limits, orientedPaper, paperBounds, partCounts, plan, pointsPerMm, segments, svg } from '../src/export.ts'
 import { pdf } from '../src/pdf.ts'
@@ -125,6 +125,20 @@ test('editing a connected placement breaks its invalid connection and history re
   assert.deepEqual(history.project.connections,[])
   assert.ok(history.undo());assert.equal(history.project.connections.length,1)
   assert.ok(history.redo());assert.equal(history.project.connections.length,0)
+})
+test('track check distinguishes normal open ends from a nearby unconnected joint',()=>{
+  const part=find('S140(F)')
+  const a=locatedPorts(entity('a',part)), b=locatedPorts(entity('b',part,{x:142,y:0,angle:0}))
+  const occupied=new Set()
+  const withGap=checkTrack([...a,...b],occupied)
+  assert.equal(withGap.open.length,4)
+  assert.deepEqual(withGap.near,[{a:a[1],b:b[0]}])
+  const closed=new Set([portKey(a[1]),portKey(b[0])])
+  assert.deepEqual(checkTrack([...a,...b],closed),{open:[a[0],b[1]],near:[]})
+  assert.deepEqual(checkTrack(a,closed),{open:[a[0]],near:[]})
+  for(const other of [{...b[0],standard:'test'}, {...b[0],angle:225}, {...b[0],at:{x:146,y:0}}]){
+    assert.deepEqual(checkTrack([a[1],other],occupied),{open:[a[1],other],near:[]})
+  }
 })
 test('a moved drawing loads its part snapshot independently of the user library',()=>{
   const custom={...find('S140(F)'),id:'user-s140',name:'自作',manufacturer:'',

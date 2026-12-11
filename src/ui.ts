@@ -31,6 +31,7 @@ const icons = {
   orthogonal:'M4 3v13h13 M4 11h5v5',
   seams:'M2 7h6m4 0h6M2 13h6m4 0h6 M10 4v12',
   endpoints:'M4 10h12 M2 8h4v4H2z M14 8h4v4h-4z',
+  trackCheck:'M3 4h14M3 10h8M6 2v10M14 2v6 M14 10l4 7h-8z M14 13v1m0 1.5v.1',
   library:'M2 4h16v12H2z M7 4v12 M4 7h1m-1 3h1m-1 3h1',
   properties:'M2 4h16v12H2z M12 4v12 M14 7h2m-2 3h2m-2 3h2',
   move:'M10 2v16M2 10h16 M7 5l3-3 3 3m-6 10 3 3 3-3M5 7l-3 3 3 3m10-6 3 3-3 3',

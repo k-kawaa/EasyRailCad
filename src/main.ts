@@ -3,7 +3,7 @@ import { add, alignmentGuides, angleError, arcPoint, bearing, boundsOf, distance
   type Point, type Pose, type Primitive } from './geometry.ts'
 import { Surface, fit, overlap } from './canvas.ts'
 import { History, emptyProject, locatedPorts, origin, primitives, uid, type Entity, type Part, type Project } from './model.ts'
-import { compatible, connectPlacement, errors, mate, placePortAt, portKey, retainedConnections, snapTargets } from './rails.ts'
+import { checkTrack, compatible, connectPlacement, errors, mate, placePortAt, portKey, retainedConnections, snapTargets } from './rails.ts'
 import { parseProject } from './validation.ts'
 import { jsonDownload, read, selectJson, write } from './storage.ts'
 import { button, choices, decorateButton, dialog, element, field, input, numeric } from './ui.ts'
@@ -16,6 +16,7 @@ const toolbar=document.querySelector<HTMLElement>('#toolbar')!
 const properties=document.querySelector<HTMLElement>('#properties')!
 const libraryPanel=document.querySelector<HTMLElement>('#library')!
 const status=document.querySelector<HTMLOutputElement>('#status')!
+const trackCheckStatus=document.querySelector<HTMLOutputElement>('#track-check')!
 const coords=document.querySelector<HTMLOutputElement>('#coords')!
 const surface=new Surface(canvas)
 const tools=[['select','選択'],['point','点'],['line','線分'],['polyline','ポリライン'],['rect','長方形'],
@@ -31,7 +32,7 @@ let moving:{ids:Set<string>;geometry:Primitive[];anchor?:Point}|undefined
 let draftFields:ReturnType<typeof draftProperties>|undefined
 const selected=surface.selected
 const snapOptions={grid:true,end:true,mid:true,center:true,cross:true,port:true}
-let snapOn=true, ortho=false, alignParts=false
+let snapOn=true, ortho=false, alignParts=false, trackCheckOn=false
 const report=(message:string)=>{status.value=message}
 const problem=(error:unknown)=>report(error instanceof Error?error.message:String(error))
 const project=()=>history.project
@@ -49,7 +50,20 @@ function sync() {
   const ids=new Set(project().entities.filter(editable).map(e=>e.id))
   for(const id of selected) if(!ids.has(id)) selected.delete(id)
   if(!project().layers.some(l=>l.id===layerId)) layerId=project().layers[0].id
-  surface.update(project());renderProperties();recovery()
+  surface.update(project());updateTrackCheck();renderProperties();recovery()
+}
+function updateTrackCheck() {
+  trackCheckStatus.hidden=!trackCheckOn
+  const result=trackCheckOn?checkTrack(surface.ports,surface.occupied):undefined
+  surface.trackCheck=result
+  if(result){
+    const summary=surface.ports.length?
+      `線路チェック · 未接続 ${result.open.length}端${result.near.length?` · 要確認 ${result.near.length}箇所`:''}`:
+      '線路チェック · 表示中のレールなし'
+    if(trackCheckStatus.value!==summary)trackCheckStatus.value=summary
+    trackCheckStatus.classList.toggle('has-near',result.near.length>0)
+  } else trackCheckStatus.value=''
+  surface.request()
 }
 function commit(next:Project) {
   history.commit({...next,connections:retainedConnections(next)});sync()
@@ -703,6 +717,8 @@ function updateWorkspaceControls() {
   moveButton.setAttribute('aria-pressed',String(!!moving))
 }
 updateWorkspaceControls()
+const trackCheckButton=decorateButton(toggle('線路チェック',value=>{trackCheckOn=value;updateTrackCheck()}),'trackCheck')
+trackCheckButton.setAttribute('aria-controls','track-check')
 toolbar.append(
   toolbarGroup('パネル',libraryToggle,propertiesToggle),
   toolbarGroup('作業モード',railModeButton,drawModeButton),
@@ -717,7 +733,7 @@ toolbar.append(
     decorateButton(button('選択表示',()=>zoomFit(true)),'fitSelection'),
     decorateButton(toggle('グリッド',value=>{surface.grid=value;surface.request()},true),'grid'),
     decorateButton(toggle('継ぎ目',value=>{surface.showJoints=value;surface.request()},true),'seams'),
-    decorateButton(toggle('未接続端点',value=>{surface.showPorts=value;surface.request()}),'endpoints')),
+    decorateButton(toggle('未接続端点',value=>{surface.showPorts=value;surface.request()}),'endpoints'),trackCheckButton),
   toolbarGroup('スナップ・補助',decorateButton(toggle('スナップ',value=>{snapOn=value;preview(cursor)},true),'snap'),
     decorateButton(button('スナップ設定',snapDialog),'options'),
     decorateButton(toggle('整列ガイド',value=>{alignParts=value;preview(cursor);if(!part)report(value?'整列ガイド有効。部品の配置時に表示します':'整列ガイド無効')}),'align'),
