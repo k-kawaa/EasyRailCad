@@ -13,7 +13,10 @@
   <header><strong>EasyRailCad</strong><nav id="toolbar" aria-label="作図・編集"></nav></header>
   <main>
     <aside id="library" aria-label="部品ライブラリ"></aside>
-    <canvas id="drawing" tabindex="0" aria-label="作図領域"></canvas>
+    <div id="viewport">
+      <canvas id="drawing-base" aria-hidden="true"></canvas>
+      <canvas id="drawing" tabindex="0" aria-label="作図領域"></canvas>
+    </div>
     <aside id="properties" aria-label="プロパティ"></aside>
   </main>
   <footer><output id="status" aria-live="polite">初期化中</output><output id="track-check" aria-live="polite" hidden></output><output id="coords"></output></footer>

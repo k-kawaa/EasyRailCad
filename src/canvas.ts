@@ -1,7 +1,7 @@
 import { View, add, arcPoint, bearing, boundsOf, dimensionParts, distance, polar, radians, scale, sub,
   type Arc, type Bounds, type Line, type Point, type Primitive } from './geometry.ts'
 import { primitives, locatedPorts, type Entity, type Layer, type Project } from './model.ts'
-import { checkTrack, endpointKey, jointLines } from './rails.ts'
+import { checkTrack, endpointKey, jointLines, PortIndex } from './rails.ts'
 type Track = Line | Arc
 type TrackDrawing = { center: Track[]; rails: Track[]; gauge: number }
 export type Drawing = { entity: Entity; layer: Layer; items: Primitive[]; bounds: Bounds; track?: TrackDrawing }
@@ -140,6 +140,7 @@ export class Surface {
   readonly view=new View()
   items: Drawing[]=[]
   ports: ReturnType<typeof locatedPorts>=[]
+  private portIndex=new PortIndex([])
   alignmentPoints: Point[]=[]
   occupied=new Set<string>()
   selected=new Set<string>()
@@ -155,12 +156,17 @@ export class Surface {
   trackCheck?: ReturnType<typeof checkTrack>
   private joints: Line[]=[]
   private frame=0
+  private queuedPreview?:()=>void
+  private baseState:unknown[]=[]
+  private baseSelection=new Set<string>()
   private initialized=false
   private readonly ctx: CanvasRenderingContext2D
+  private readonly baseCtx: CanvasRenderingContext2D
   readonly canvas: HTMLCanvasElement
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement,base: HTMLCanvasElement) {
     this.canvas=canvas
     this.ctx=canvas.getContext('2d')!
+    this.baseCtx=base.getContext('2d',{alpha:false})!
     const reset=()=>this.request()
     new ResizeObserver(reset).observe(canvas)
     window.addEventListener('resize',reset)
@@ -169,6 +175,7 @@ export class Surface {
   update(project: Project) {
     this.items=drawings(project)
     this.ports=this.items.flatMap(item=>locatedPorts(item.entity))
+    this.portIndex=new PortIndex(this.ports)
     this.joints=jointLines(project.connections,this.ports)
     this.alignmentPoints= [
       ...this.ports.map(port=>port.at),
@@ -185,9 +192,21 @@ export class Surface {
     this.occupied=new Set(project.connections.flatMap(c=>[endpointKey(c.a),endpointKey(c.b)]))
     this.request()
   }
+  portsNear(at:Point,radius:number) { return this.portIndex.near(at,radius) }
   request() {
-    if (!this.frame) this.frame=requestAnimationFrame(()=>{this.frame=0; this.draw()})
+    if(this.frame)return
+    this.frame=requestAnimationFrame(()=>{
+      const update=this.queuedPreview
+      this.queuedPreview=undefined
+      try{update?.()}finally{this.frame=0}
+      this.draw()
+    })
   }
+  requestPreview(update:()=>void) {
+    this.queuedPreview=update
+    this.request()
+  }
+  clearQueuedPreview() { this.queuedPreview=undefined }
   private draw() {
     const {canvas,ctx,view}=this
     const w=canvas.clientWidth, h=canvas.clientHeight, dpr=devicePixelRatio||1
@@ -196,7 +215,23 @@ export class Surface {
     }
     const width=Math.round(w*dpr), height=Math.round(h*dpr)
     if(canvas.width!==width||canvas.height!==height) {canvas.width=width;canvas.height=height}
+    const state=[this.items,this.trackCheck,view.x,view.y,view.zoom,w,h,dpr,this.grid,this.showJoints,this.showPorts]
+    const changedSelection=this.selected.size!==this.baseSelection.size||
+      [...this.selected].some(id=>!this.baseSelection.has(id))
+    if(changedSelection||state.some((value,index)=>value!==this.baseState[index])){
+      const base=this.baseCtx.canvas
+      if(base.width!==width||base.height!==height){base.width=width;base.height=height}
+      this.baseCtx.setTransform(dpr,0,0,dpr,0,0)
+      this.drawBase(w,h)
+      this.baseState=state
+      this.baseSelection=new Set(this.selected)
+    }
     ctx.setTransform(dpr,0,0,dpr,0,0)
+    ctx.clearRect(0,0,w,h)
+    this.drawOverlay()
+  }
+  private drawBase(w:number,h:number) {
+    const {baseCtx:ctx,view}=this
     ctx.fillStyle='#121c24';ctx.fillRect(0,0,w,h)
     const visible={min:view.world({x:-6,y:h+6}),max:view.world({x:w+6,y:-6})}
     if (this.grid) {
@@ -258,6 +293,10 @@ export class Surface {
       if(at.x<0||at.y<0||at.x>w||at.y>h) continue
       ctx.strokeStyle='#ff9c7e';ctx.strokeRect(at.x-3,at.y-3,6,6)
     }
+  }
+  private drawOverlay() {
+    const {ctx,view}=this
+    ctx.lineWidth=1
     if(this.previewGauge) paintTrack(ctx,view,trackDrawing(this.preview,this.previewGauge),previewTrack)
     else {
       ctx.setLineDash([5,3]);paint(ctx,view,this.preview,'#78d7ff');ctx.setLineDash([])

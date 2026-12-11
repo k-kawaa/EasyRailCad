@@ -3,6 +3,7 @@ import { locatedPorts, origin, segmentEnds, type Connection, type Endpoint, type
 
 export const positionTolerance = 1e-6
 export const angleTolerance = 1e-6
+export const snapReleasePixels = 21
 export const endpointKey = (e: Endpoint) => JSON.stringify([e.entity,e.port])
 export const compatible = (a: LocatedPort, b: LocatedPort) =>
   a.entity!==b.entity && a.gauge===b.gauge && a.standard!=='' && a.standard===b.standard
@@ -20,6 +21,34 @@ export function placePortAt(at: Point, local: Port, angle: number): Pose {
   return { ...sub(at,transform(local.at,{...origin,angle})), angle }
 }
 export const portKey = (port: LocatedPort) => endpointKey({entity:port.entity,port:port.id})
+export class PortIndex {
+  private readonly cells=new Map<string,number[]>()
+  private readonly ports:LocatedPort[]
+  private static readonly cellSize=64
+  constructor(ports:LocatedPort[]){
+    this.ports=ports
+    for(const [index,port] of ports.entries()){
+      const key=this.key(port.at.x,port.at.y), cell=this.cells.get(key)
+      if(cell)cell.push(index)
+      else this.cells.set(key,[index])
+    }
+  }
+  private key(x:number,y:number) {
+    return `${Math.floor(x/PortIndex.cellSize)},${Math.floor(y/PortIndex.cellSize)}`
+  }
+  near(at:Point,radius:number):LocatedPort[] {
+    const size=PortIndex.cellSize
+    const left=Math.floor((at.x-radius)/size),right=Math.floor((at.x+radius)/size)
+    const bottom=Math.floor((at.y-radius)/size),top=Math.floor((at.y+radius)/size)
+    const inside=(port:LocatedPort)=>distance(port.at,at)<=radius
+    if((right-left+1)*(top-bottom+1)>=this.ports.length)return this.ports.filter(inside)
+    const matches:number[]=[]
+    for(let x=left;x<=right;x++)for(let y=bottom;y<=top;y++){
+      for(const index of this.cells.get(`${x},${y}`)??[])if(inside(this.ports[index]))matches.push(index)
+    }
+    return matches.sort((a,b)=>a-b).map(index=>this.ports[index])
+  }
+}
 export function checkTrack(ports: LocatedPort[], occupied: Set<string>) {
   const open=ports.filter(port=>!occupied.has(portKey(port)))
   const gapLimit=5, angleLimit=15
@@ -66,7 +95,7 @@ export function snapTargets(ports: LocatedPort[], occupied: Set<string>, local: 
     if(port.standard!==local.standard || port.gauge!==gauge || occupied.has(key)) return []
     const pixels=distance(port.at,cursor)*zoom
     const held=key===previous || key===manual
-    return pixels<=(held?21:14)?[{port,key,pixels,priority:pixels-(held?holdAdvantage:0)}]:[]
+    return pixels<=(held?snapReleasePixels:14)?[{port,key,pixels,priority:pixels-(held?holdAdvantage:0)}]:[]
   })
   candidates.sort((a,b)=>Number(b.key===manual)-Number(a.key===manual)||a.priority-b.priority||
     a.pixels-b.pixels||a.key.localeCompare(b.key))

@@ -121,3 +121,5 @@ EasyRailCadへの名称変更後に `npm test`（12件）と `npm run build` を
 
 線路チェックの追加後に `npm test`（15件）、`npm run build`、`node .check/track-check-final.mjs` を実行しました。Windows版ヘッドレスChromeで、2 mmの隙間が「要確認」になること、接続時に通常の開放端だけが残ること、Undoと表示切替に追従することを確認しました。
 
+配置プレビューは `node .check/placement-perf-baseline.mjs` と `node .check/placement-perf-after.mjs after` で変更前後を測定しました。Windows版ヘッドレスChrome、1700 × 950 px、DPR 1、レール1000本で、60フレームに360件のポインター移動を送ると、Canvasのストローク呼び出しは180,360回から180回に減りました。変更後、配置済みレールを描き直さずにプレビューを更新できました。入力イベント6件を送る処理の95パーセンタイルは4.4 msから0.2 msでした。実フレームレート、パン、選択時の操作性能は未測定です。`npm test`（16件）、`npm run build`、`node .check/track-check-overlay.mjs` も成功しました。
+

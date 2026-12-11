@@ -52,7 +52,10 @@ header strong { color: #142b3d; margin-inline-end: .3rem; font-size: 14px; lette
 main { display: flex; position: relative; min-width: 0; }
 aside { width: 230px; overflow: auto; padding: .65rem; background: var(--panel); flex-shrink: 0; }
 aside[hidden] { display: none; }
-#drawing { display: block; flex: 1; min-width: 0; width: 0; height: 100%; touch-action: none; outline-offset: -2px; }
+#viewport { position: relative; flex: 1; min-width: 0; background: #121c24; }
+#viewport canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
+#drawing-base { pointer-events: none; }
+#drawing { touch-action: none; outline-offset: -2px; }
 footer { justify-content: space-between; border-top: 1px solid var(--line); min-height: 28px; background: var(--panel); }
 #coords { color: var(--muted); font-variant-numeric: tabular-nums; }
 #track-check { font-size: .92em; font-variant-numeric: tabular-nums; padding: .15rem .45rem; border-left: 2px solid #b68b53; color: #685030; }

@@ -3,7 +3,8 @@ import { add, alignmentGuides, angleError, arcPoint, bearing, boundsOf, distance
   type Point, type Pose, type Primitive } from './geometry.ts'
 import { Surface, fit, overlap } from './canvas.ts'
 import { History, emptyProject, locatedPorts, origin, primitives, uid, type Entity, type Part, type Project } from './model.ts'
-import { checkTrack, compatible, connectPlacement, errors, mate, placePortAt, portKey, retainedConnections, snapTargets } from './rails.ts'
+import { checkTrack, compatible, connectPlacement, errors, mate, placePortAt, portKey, retainedConnections,
+  snapReleasePixels, snapTargets } from './rails.ts'
 import { parseProject } from './validation.ts'
 import { jsonDownload, read, selectJson, write } from './storage.ts'
 import { button, choices, decorateButton, dialog, element, field, input, numeric } from './ui.ts'
@@ -18,7 +19,7 @@ const libraryPanel=document.querySelector<HTMLElement>('#library')!
 const status=document.querySelector<HTMLOutputElement>('#status')!
 const trackCheckStatus=document.querySelector<HTMLOutputElement>('#track-check')!
 const coords=document.querySelector<HTMLOutputElement>('#coords')!
-const surface=new Surface(canvas)
+const surface=new Surface(canvas,document.querySelector<HTMLCanvasElement>('#drawing-base')!)
 const tools=[['select','選択'],['point','点'],['line','線分'],['polyline','ポリライン'],['rect','長方形'],
   ['circle','円'],['arc','円弧'],['text','文字'],['dimension','寸法線'],['measure','測定']] as const
 type Tool=typeof tools[number][0]
@@ -33,7 +34,7 @@ let draftFields:ReturnType<typeof draftProperties>|undefined
 const selected=surface.selected
 const snapOptions={grid:true,end:true,mid:true,center:true,cross:true,port:true}
 let snapOn=true, ortho=false, alignParts=false, trackCheckOn=false
-const report=(message:string)=>{status.value=message}
+const report=(message:string)=>{if(status.value!==message)status.value=message}
 const problem=(error:unknown)=>report(error instanceof Error?error.message:String(error))
 const project=()=>history.project
 const selection=()=>project().entities.filter(e=>selected.has(e.id))
@@ -69,6 +70,7 @@ function commit(next:Project) {
   history.commit({...next,connections:retainedConnections(next)});sync()
 }
 function cancel() {
+  surface.clearQueuedPreview()
   points=[];part=undefined;surface.preview=[];surface.mark=undefined;surface.box=undefined
   moving=undefined
   library.clearSelection()
@@ -123,7 +125,7 @@ function snap(at:Point) {
   const area={min:{x:at.x-radius,y:at.y-radius},max:{x:at.x+radius,y:at.y+radius}}
   const candidates:Point[]=[], lines:Extract<Primitive,{kind:'line'}>[]=[]
   if(snapOptions.grid) candidates.push({x:Math.round(at.x/10)*10,y:Math.round(at.y/10)*10})
-  if(snapOptions.port) candidates.push(...surface.ports.filter(p=>distance(at,p.at)<=radius).map(p=>p.at))
+  if(snapOptions.port) candidates.push(...surface.portsNear(at,radius).map(p=>p.at))
   for(const drawing of surface.items) if(overlap(area,drawing.bounds)) for(const item of drawing.items) {
     if(item.kind==='line') {
       if(snapOptions.end) candidates.push(item.a,item.b)
@@ -156,10 +158,11 @@ function freePose(at:Point):Pose {
 function placement(at:Point) {
   surface.guides=[]
   surface.connectionCandidates=[]
-  const snapped=snap(at)
   const local=part?.rail?.ports[portIndex]
   if(local && part?.rail && snapOn && snapOptions.port) {
-    const candidates=snapTargets(surface.ports,surface.occupied,local,part.rail.gauge,at,surface.view.zoom,heldTarget,manualTarget)
+    const zoom=surface.view.zoom, gapRadius=snapReleasePixels/zoom
+    const candidates=snapTargets(surface.portsNear(at,gapRadius),surface.occupied,local,part.rail.gauge,at,zoom,
+      heldTarget,manualTarget)
     if(manualTarget && !candidates.some(p=>portKey(p)===manualTarget))manualTarget=undefined
     const target=candidates[0]
     if(target) {
@@ -168,9 +171,8 @@ function placement(at:Point) {
       surface.mark=target.at
       surface.connectionCandidates=candidates.slice(1).map(p=>p.at)
       const placed=locatedPorts({id:'',geometry:[],layer:layerId,pose,part})
-      const gapRadius=21/surface.view.zoom
       let gap:ReturnType<typeof errors>|undefined
-      for(const p of placed)if(p.id!==local.id)for(const q of surface.ports){
+      for(const p of placed)if(p.id!==local.id)for(const q of surface.portsNear(p.at,gapRadius)){
         if(q===target||!compatible(p,q)||surface.occupied.has(portKey(q)))continue
         const error=errors(p,q)
         if(error.distance<=gapRadius && (!gap||error.distance<gap.distance))gap=error
@@ -180,6 +182,7 @@ function placement(at:Point) {
       return pose
     }
   }
+  const snapped=snap(at)
   heldTarget=undefined;manualTarget=undefined
   if(alignParts){
     const {view}=surface
@@ -213,7 +216,11 @@ function draftArc(center:Point,start:Point,end:Point):Primitive[] {
   return sweep&&radius?[{kind:'arc',center,radius,start:angle,sweep}]:[]
 }
 function preview(at:Point) {
-  if(part) surface.preview=part.geometry.map(p=>place(p,placement(at)))
+  surface.clearQueuedPreview()
+  if(part) {
+    const pose=placement(at)
+    surface.preview=part.geometry.map(p=>place(p,pose))
+  }
   else if(moving?.anchor){
     const to=snap(at), delta=sub(to,moving.anchor)
     surface.preview=moving.geometry.map(p=>place(p,{...delta,angle:0}))
@@ -233,7 +240,8 @@ function preview(at:Point) {
       if(tool==='line')report(`終点を指定 · 長さ ${distance(a,b).toFixed(2)} mm`)
     }
   }
-  coords.value=`X ${at.x.toFixed(2)}   Y ${at.y.toFixed(2)} mm · ${(surface.view.zoom*100).toFixed(0)}% · ${selected.size} 選択`
+  const coordinates=`X ${at.x.toFixed(2)}   Y ${at.y.toFixed(2)} mm · ${(surface.view.zoom*100).toFixed(0)}% · ${selected.size} 選択`
+  if(coords.value!==coordinates)coords.value=coordinates
   surface.request()
 }
 function selectAt(at:Point,extend:boolean) {
@@ -597,7 +605,9 @@ function reverseRail() {
 }
 function cycleTarget() {
   if(!part?.rail||!snapOn||!snapOptions.port)return
-  const candidates=snapTargets(surface.ports,surface.occupied,part.rail.ports[portIndex],part.rail.gauge,cursor,surface.view.zoom,heldTarget)
+  const zoom=surface.view.zoom
+  const candidates=snapTargets(surface.portsNear(cursor,snapReleasePixels/zoom),surface.occupied,
+    part.rail.ports[portIndex],part.rail.gauge,cursor,zoom,heldTarget)
   if(!candidates.length)return
   const index=candidates.findIndex(p=>portKey(p)===heldTarget)
   manualTarget=portKey(candidates[(index+1)%candidates.length])
@@ -745,7 +755,13 @@ const screen=(e:PointerEvent|WheelEvent):Point=>{
   const rect=canvas.getBoundingClientRect();return{x:e.clientX-rect.left,y:e.clientY-rect.top}
 }
 const box=(a:Point,b:Point)=>({min:{x:Math.min(a.x,b.x),y:Math.min(a.y,b.y)},max:{x:Math.max(a.x,b.x),y:Math.max(a.y,b.y)}})
-canvas.onwheel=e=>{e.preventDefault();surface.view.zoomAt(screen(e),Math.exp(-Math.sign(e.deltaY)*.16));preview(surface.view.world(screen(e)))}
+function previewCursor() { preview(cursor) }
+canvas.onwheel=e=>{
+  e.preventDefault()
+  const at=screen(e)
+  surface.view.zoomAt(at,Math.exp(-Math.sign(e.deltaY)*.16))
+  cursor=surface.view.world(at);surface.requestPreview(previewCursor)
+}
 canvas.onpointerdown=e=>{
   if(e.button!==0 && e.button!==1)return
   e.preventDefault();canvas.focus();canvas.setPointerCapture(e.pointerId)
@@ -772,7 +788,7 @@ canvas.onpointermove=e=>{
       last=p
     }
   }
-  cursor=surface.view.world(p);preview(cursor)
+  cursor=surface.view.world(p);surface.requestPreview(previewCursor)
 }
 canvas.onpointerup=e=>{
   if(!pointers.delete(e.pointerId)||gesture||pan)return

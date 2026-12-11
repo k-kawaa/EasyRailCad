@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { View, alignmentGuides, angleError, arcPoint, distance, line, rectangle, rectangleCorners } from '../src/geometry.ts'
 import { History, emptyLibrary, emptyProject, locatedPorts, origin, primitives } from '../src/model.ts'
-import { aligned, checkTrack, connectPlacement, mate, portKey, retainedConnections, snapTargets } from '../src/rails.ts'
+import { aligned, checkTrack, connectPlacement, mate, portKey, PortIndex, retainedConnections, snapTargets } from '../src/rails.ts'
 import { parseLibrary, parsePart, parseProject } from '../src/validation.ts'
 import { csv, exportItems, inBounds, limits, orientedPaper, paperBounds, partCounts, plan, pointsPerMm, segments, svg } from '../src/export.ts'
 import { pdf } from '../src/pdf.ts'
@@ -139,6 +139,13 @@ test('track check distinguishes normal open ends from a nearby unconnected joint
   for(const other of [{...b[0],standard:'test'}, {...b[0],angle:225}, {...b[0],at:{x:146,y:0}}]){
     assert.deepEqual(checkTrack([a[1],other],occupied),{open:[a[1],other],near:[]})
   }
+})
+test('port queries keep the distance boundary and order across index cells',()=>{
+  const part=find('S140(F)')
+  const ports=Array.from({length:100},(_,i)=>locatedPorts(entity(String(i),part,{x:128-i*64,y:i%2?3:-3,angle:0}))[0])
+  const index=new PortIndex(ports),point={x:-64,y:0}
+  for(const radius of [2,3,70,5000])
+    assert.deepEqual(index.near(point,radius),ports.filter(p=>distance(p.at,point)<=radius))
 })
 test('a moved drawing loads its part snapshot independently of the user library',()=>{
   const custom={...find('S140(F)'),id:'user-s140',name:'自作',manufacturer:'',
