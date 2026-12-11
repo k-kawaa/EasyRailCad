@@ -3,13 +3,14 @@ import { fit, paint, paintTrack, trackBounds, trackDrawing } from './canvas.ts'
 import { emptyLibrary, origin, primitives, uid, type Entity, type Library, type Part } from './model.ts'
 import { parseLibrary, parsePart } from './validation.ts'
 import { jsonDownload, read, selectJson, write } from './storage.ts'
-import { button, choices, dialog, element, field, input, numeric } from './ui.ts'
+import { button, choices, decorateButton, dialog, element, field, input, numeric } from './ui.ts'
 import testData from '../data/rails/test.json' with { type: 'json' }
 import tomixData from '../data/rails/tomix.json' with { type: 'json' }
 
 const standard=[...tomixData,...testData].map(value=>parsePart(value))
 const isTest=(part:Part)=>part.rail?.source.state==='test'
-const sources=[['standard','メーカー標準'],['mine','マイライブラリ'],['favorites','お気に入り'],['test','試験用']] as const
+const sources=[['standard','メーカー標準','rail'],['mine','マイライブラリ','library'],
+  ['favorites','お気に入り','star'],['test','試験用','test']] as const
 type Source=typeof sources[number][0]
 const categoryOrder=['直線','曲線','分岐','交差','複線']
 const compareCategory=(a:string,b:string)=>{
@@ -41,10 +42,14 @@ export class PartLibrary {
     this.tabs.className='library-tabs'
     this.tabs.setAttribute('role','group')
     this.tabs.setAttribute('aria-label','ライブラリの切替')
-    this.controls.className='compact library-controls'
+    this.controls.className='panel-tools library-controls'
+    this.controls.setAttribute('role','group')
+    this.controls.setAttribute('aria-label','マイライブラリの操作')
     this.list.className='library-list'
-    this.controls.append(button('選択から登録',()=>this.edit()),button('自作レール',()=>this.railDialog()),
-      button('JSON読込',()=>void this.import()),button('一括書出',()=>this.export()))
+    this.controls.append(decorateButton(button('選択から登録',()=>this.edit()),'add'),
+      decorateButton(button('自作レール',()=>this.railDialog()),'edit'),
+      decorateButton(button('JSON読込',()=>void this.import()),'import'),
+      decorateButton(button('一括書出',()=>this.export()),'export'))
     const filters=element('div')
     filters.className='library-filters'
     filters.append(this.search,this.category)
@@ -105,13 +110,13 @@ export class PartLibrary {
     } catch(error){this.fail(error)}
   }
   private render(resetScroll=false) {
-    this.tabs.replaceChildren(...sources.map(([source,label])=>{
-      const tab=button(label,()=>{
+    this.tabs.replaceChildren(...sources.map(([source,label,icon])=>{
+      const tab=decorateButton(button(label,()=>{
         this.source=source
         this.category.value=''
         this.render(true)
         this.tabs.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus()
-      })
+      }),icon,true)
       tab.setAttribute('aria-pressed',String(source===this.source))
       return tab
     }))
@@ -194,8 +199,8 @@ export class PartLibrary {
     place.append(this.thumbnail(part),label)
     row.append(place)
     if(!isTest(part)){
-      const actions=button('⋯',()=>this.partActions(part))
-      actions.className='part-actions'
+      const actions=decorateButton(button('詳細と操作',()=>this.partActions(part)),'more')
+      actions.classList.add('part-actions')
       actions.setAttribute('aria-label',part.name+' の詳細と操作')
       if(this.data.favorites.includes(part.id))actions.classList.add('is-favorite')
       row.append(actions)

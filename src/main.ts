@@ -62,7 +62,10 @@ function choosePart(value:Part) {
   cancel();part=value;portIndex=0
   reverseButton.disabled=!value.rail
   surface.previewGauge=value.rail?.gauge
-  if(matchMedia('(max-width:850px)').matches)libraryPanel.hidden=true
+  if(matchMedia('(max-width:850px)').matches){
+    libraryPanel.hidden=true
+    libraryToggle.setAttribute('aria-pressed','false')
+  }
   if(value.rail && project().layers.some(l=>l.id==='rail')) layerId='rail'
   report(`${value.name} を配置。Enterで確定、Escで中止`)
   renderProperties();preview(cursor)
@@ -334,10 +337,18 @@ function renderProperties() {
   const layerOptions=project().layers.map(l=>[l.id,l.name] as [string,string])
   const active=choices(layerOptions,layerId), row=element('div')
   active.onchange=()=>{layerId=active.value;renderProperties()}
-  row.className='compact'
-  row.append(button('移動・回転',transformSelection),button('複製',()=>edit('duplicate')),
-    button('削除',()=>edit('delete')),button('グループ',()=>edit('group')),button('解除',()=>edit('ungroup')))
   const items=selection()
+  row.className='panel-tools'
+  row.setAttribute('role','group')
+  row.setAttribute('aria-label','選択の編集')
+  const edits=[
+    decorateButton(button('移動・回転',transformSelection),'move'),
+    decorateButton(button('複製',()=>edit('duplicate')),'copy'),
+    decorateButton(button('削除',()=>edit('delete')),'trash'),
+    decorateButton(button('グループ化',()=>edit('group')),'group'),
+    decorateButton(button('グループ解除',()=>edit('ungroup')),'ungroup'),
+  ]
+  for(const control of edits){control.disabled=!items.length;row.append(control)}
   const rail=items.length===1?items[0].part:undefined
   properties.replaceChildren(element('h2',`プロパティ · ${items.length} 選択`),row)
   if(rail){
@@ -347,17 +358,41 @@ function renderProperties() {
   const arc=items.length===1?primitives(items[0]).find(p=>p.kind==='arc'):undefined
   if(arc?.kind==='arc')properties.append(element('p',`半径 ${arc.radius} mm · 中心角 ${arc.sweep}°`))
   if(items.length===1&&!items[0].part&&items[0].geometry.length===1&&items[0].geometry[0].kind==='text')
-    properties.append(button('文字を編集',()=>annotationDialog(origin,items[0])))
-  if(part?.rail) properties.append(button('接続元切替',cyclePort),button('接続先切替',cycleTarget))
-  properties.append(element('h2','レイヤー'),field('作図先',active),button('追加',()=>layerDialog()),button('設定',()=>layerDialog(layerId)))
-  for(const l of project().layers) {
-    const visible=input('checkbox',''), locked=input('checkbox',''), row=element('div')
-    visible.checked=l.visible;locked.checked=l.locked;row.className='compact'
-    const apply=()=>commit({...project(),layers:project().layers.map(old=>old.id===l.id?
-      {...old,visible:visible.checked,locked:locked.checked}:old)})
-    visible.onchange=apply;locked.onchange=apply
-    row.append(element('span',l.name),field('表示',visible),field('ロック',locked));properties.append(row)
+    properties.append(decorateButton(button('文字を編集',()=>annotationDialog(origin,items[0])),'edit',true))
+  if(part?.rail){
+    const ports=element('div')
+    ports.className='panel-tools'
+    ports.append(decorateButton(button('接続元切替',cyclePort),'reverse',true),
+      decorateButton(button('接続先切替',cycleTarget),'endpoints',true))
+    properties.append(ports)
   }
+  const layerTools=element('div')
+  layerTools.className='panel-tools'
+  layerTools.setAttribute('role','group')
+  layerTools.setAttribute('aria-label','レイヤーの操作')
+  layerTools.append(decorateButton(button('レイヤーを追加',()=>layerDialog()),'add'),
+    decorateButton(button('作図先レイヤーの設定',()=>layerDialog(layerId)),'options'))
+  properties.append(element('h2','レイヤー'),field('作図先',active),layerTools)
+  const layers=element('div')
+  layers.className='layer-list'
+  for(const l of project().layers) {
+    const layerRow=element('div'), name=element('span',l.name), swatch=element('span')
+    layerRow.className='layer-row'
+    layerRow.classList.toggle('is-current',l.id===layerId)
+    swatch.className='layer-swatch';swatch.style.backgroundColor=l.color;swatch.setAttribute('aria-hidden','true')
+    name.className='layer-name'
+    const apply=(key:'visible'|'locked')=>{
+      commit({...project(),layers:project().layers.map(old=>old.id===l.id?{...old,[key]:!old[key]}:old)})
+      document.getElementById(`layer-${key}-${l.id}`)?.focus({preventScroll:true})
+    }
+    const visible=decorateButton(button(`${l.name}の表示`,()=>apply('visible')),l.visible?'eye':'eyeOff')
+    const locked=decorateButton(button(`${l.name}のロック`,()=>apply('locked')),l.locked?'lock':'unlock')
+    visible.id=`layer-visible-${l.id}`;locked.id=`layer-locked-${l.id}`
+    visible.setAttribute('aria-pressed',String(l.visible));locked.setAttribute('aria-pressed',String(l.locked))
+    layerRow.append(swatch,name,visible,locked)
+    layers.append(layerRow)
+  }
+  properties.append(layers)
 }
 function layerDialog(id?:string) {
   const existing=project().layers.find(l=>l.id===id), name=input('text',existing?.name??''),color=input('color',existing?.color??'#b6cbd8')
@@ -463,7 +498,7 @@ const undo=()=>{if(history.undo())sync()}
 const redo=()=>{if(history.redo())sync()}
 const confirmAction=()=>safely(()=>tool==='polyline'&&!part?finishPolyline():accept(cursor))
 const reverseButton=decorateButton(button('向き切替',reverseRail),'reverse',true)
-reverseButton.title='レールの向き切替 (R)'
+reverseButton.dataset.tooltip='レールの向き切替 (R)'
 reverseButton.setAttribute('aria-keyshortcuts','R')
 reverseButton.disabled=true
 function toolbarGroup(label:string,...controls:HTMLElement[]) {
@@ -471,25 +506,46 @@ function toolbarGroup(label:string,...controls:HTMLElement[]) {
   group.className='toolbar-group'
   group.setAttribute('role','group')
   group.setAttribute('aria-label',label)
-  group.append(...controls)
+  const row=element('div'), caption=element('span',label)
+  row.className='toolbar-controls'
+  caption.className='toolbar-caption'
+  caption.setAttribute('aria-hidden','true')
+  group.append(row,caption)
+  row.append(...controls)
   return group
 }
+function panelToggle(label:string,panel:HTMLElement) {
+  const node=button(label,()=>{
+    panel.hidden=!panel.hidden
+    node.setAttribute('aria-pressed',String(!panel.hidden))
+  })
+  node.setAttribute('aria-pressed',String(!panel.hidden))
+  node.setAttribute('aria-controls',panel.id)
+  return node
+}
+if(matchMedia('(max-width:850px)').matches){libraryPanel.hidden=true;properties.hidden=true}
+const libraryToggle=decorateButton(panelToggle('部品パネル',libraryPanel),'library')
+const propertiesToggle=decorateButton(panelToggle('プロパティ',properties),'properties')
 toolbar.append(
+  toolbarGroup('パネル',libraryToggle,propertiesToggle),
   toolbarGroup('ファイル',decorateButton(button('新規',fresh),'newFile'),
     decorateButton(button('開く',()=>safely(openProject)),'open'),decorateButton(button('保存',save),'save'),
-    button('別名保存',saveAs),button('出力',()=>exportDialog(project(),selected)),button('部品表',()=>partsDialog(project()))),
+    decorateButton(button('別名保存',saveAs),'saveAs'),
+    decorateButton(button('出力',()=>exportDialog(project(),selected)),'export',true),
+    decorateButton(button('部品表',()=>partsDialog(project())),'parts',true)),
   toolbarGroup('履歴',decorateButton(button('元に戻す',undo),'undo'),decorateButton(button('やり直す',redo),'redo')),
-  toolbarGroup('配置',toolSelect,button('文字',()=>chooseTool('text')),button('数値入力',()=>numericDrawing()),reverseButton,
+  toolbarGroup('作図・配置',toolSelect,decorateButton(button('文字',()=>chooseTool('text')),'text'),
+    decorateButton(button('数値入力',()=>numericDrawing()),'coordinates'),reverseButton,
     decorateButton(button('確定',confirmAction),'check'),decorateButton(button('中止',cancel),'cancel')),
-  toolbarGroup('表示・スナップ',decorateButton(button('全体表示',()=>zoomFit()),'fit'),button('選択表示',()=>zoomFit(true)),
+  toolbarGroup('表示',decorateButton(button('全体表示',()=>zoomFit()),'fit'),
+    decorateButton(button('選択表示',()=>zoomFit(true)),'fitSelection'),
     decorateButton(toggle('グリッド',value=>{surface.grid=value;surface.request()},true),'grid'),
-    toggle('スナップ',value=>{snapOn=value;preview(cursor)},true),button('スナップ設定',snapDialog),
-    toggle('整列ガイド',value=>{alignParts=value;preview(cursor);if(!part)report(value?'整列ガイド有効。部品の配置時に表示します':'整列ガイド無効')}),
-    toggle('直交',value=>{ortho=value}),toggle('継ぎ目',value=>{surface.showJoints=value;surface.request()},true),
-    toggle('未接続端点',value=>{surface.showPorts=value;surface.request()})),
-  toolbarGroup('パネル',button('部品',()=>{libraryPanel.hidden=!libraryPanel.hidden}),
-    button('プロパティ',()=>{properties.hidden=!properties.hidden})))
-if(matchMedia('(max-width:850px)').matches){libraryPanel.hidden=true;properties.hidden=true}
+    decorateButton(toggle('継ぎ目',value=>{surface.showJoints=value;surface.request()},true),'seams'),
+    decorateButton(toggle('未接続端点',value=>{surface.showPorts=value;surface.request()}),'endpoints')),
+  toolbarGroup('スナップ・補助',decorateButton(toggle('スナップ',value=>{snapOn=value;preview(cursor)},true),'snap'),
+    decorateButton(button('スナップ設定',snapDialog),'options'),
+    decorateButton(toggle('整列ガイド',value=>{alignParts=value;preview(cursor);if(!part)report(value?'整列ガイド有効。部品の配置時に表示します':'整列ガイド無効')}),'align'),
+    decorateButton(toggle('直交',value=>{ortho=value}),'orthogonal')))
 
 const pointers=new Map<number,Point>()
 let start:Point|undefined, last:Point|undefined, pan=false, gesture=false, drag=false
