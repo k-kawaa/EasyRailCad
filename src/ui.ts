@@ -49,6 +49,15 @@ const icons = {
   test:'M7 2h6m-5 0v6l-5 7a1 1 0 0 0 1 2h12a1 1 0 0 0 1-2l-5-7V2 M6 13h8',
   import:'M10 12V2m-4 4 4-4 4 4 M4 11v6h12v-6',
   more:'M4 10h.2m5.7 0h.2m5.7 0h.2',
+  select:'m5 2 11 10-6 .5L8 18z',
+  point:'M9.9 10h.2 M10 4V7m0 6v3 M4 10h3m6 0h3',
+  line:'M4 16 16 4 M2 16h4M14 4h4',
+  polyline:'m3 15 5-9 5 5 4-6',
+  rectangle:'M3 5h14v10H3z',
+  circle:'M17 10a7 7 0 1 0-14 0 7 7 0 0 0 14 0z',
+  arc:'M4 16A13 13 0 0 1 17 3 M2 16h4M15 3h4',
+  dimension:'M4 4v12m12-12v12 M4 10h12 M7 7l-3 3 3 3m6-6 3 3-3 3',
+  measure:'m2 13 11-11 5 5L7 18z M6 10l2 2m1-5 2 2m1-5 2 2',
 } as const
 type Icon = keyof typeof icons
 export function decorateButton(node: HTMLButtonElement, icon: Icon, showLabel=false) {

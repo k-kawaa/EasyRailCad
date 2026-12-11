@@ -49,6 +49,14 @@ export const rectangle = (a: Point, b: Point): Line[] => {
   const c = { x: b.x, y: a.y }, d = { x: a.x, y: b.y }
   return [line(a, c), line(c, b), line(b, d), line(d, a)]
 }
+export function rectangleCorners(items:Primitive[]): [Point,Point] | undefined {
+  if(items.length!==4 || !items.every((item):item is Line=>item.kind==='line'))return
+  const a=items[0].a,b=items[1].b
+  if(a.x===b.x||a.y===b.y)return
+  const expected=rectangle(a,b)
+  if(expected.every((segment,index)=>distance(segment.a,items[index].a)===0&&distance(segment.b,items[index].b)===0))
+    return [a,b]
+}
 export function dimensionParts(p: Extract<Primitive, { kind: 'dimension' }>): Primitive[] {
   const offset = polar(p.offset, bearing(p.a, p.b) + 90)
   const a = add(p.a, offset), b = add(p.b, offset)

@@ -67,6 +67,7 @@ export class PartLibrary {
     this.selected=undefined
     this.list.querySelector('.part.is-selected')?.classList.remove('is-selected')
   }
+  registerSelection() { this.edit() }
   private activate(part:Part) {
     this.placePart(part)
     this.selected=this.source+':'+part.id
@@ -248,9 +249,17 @@ export class PartLibrary {
     const x=input('number',bounds?.min.x??0), y=input('number',bounds?.min.y??0)
     const fields=[field('名前',name),field('カテゴリ',category),field('型番',model),field('説明',description)]
     if(!existing)fields.push(field('基準点 X (mm)',x),field('基準点 Y (mm)',y))
-    dialog('一般部品',fields,()=>this.save({id:existing?.id??uid(),revision:(existing?.revision??0)+1,
-      name:name.value.trim(),category:category.value,manufacturer:'',model:model.value,description:description.value,
-      geometry:existing?.geometry??selected.flatMap(primitives).map(p=>place(p,{...origin,x:-numeric(x),y:-numeric(y)}))}))
+    dialog(existing?'一般部品を編集':'図形を部品として登録',fields,async()=>{
+      await this.save({id:existing?.id??uid(),revision:(existing?.revision??0)+1,
+        name:name.value.trim(),category:category.value,manufacturer:'',model:model.value,description:description.value,
+        geometry:existing?.geometry??selected.flatMap(primitives).map(p=>place(p,{...origin,x:-numeric(x),y:-numeric(y)}))})
+      if(!existing){
+        this.source='mine';this.category.value='';this.search.value=''
+        this.expanded.get('mine')?.add(category.value||'その他')
+        this.render(true)
+        this.report(`「${name.value.trim()}」をマイライブラリに登録しました`)
+      }
+    })
   }
   private railDialog(existing?:Part) {
     const name=input('text',existing?.name??''), category=input('text',existing?.category??'自作レール')

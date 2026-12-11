@@ -1,12 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { View, alignmentGuides, angleError, arcPoint, distance, line } from '../src/geometry.ts'
+import { View, alignmentGuides, angleError, arcPoint, distance, line, rectangle, rectangleCorners } from '../src/geometry.ts'
 import { History, emptyLibrary, emptyProject, locatedPorts, origin, primitives } from '../src/model.ts'
 import { aligned, connectPlacement, mate, portKey, retainedConnections, snapTargets } from '../src/rails.ts'
 import { parseLibrary, parsePart, parseProject } from '../src/validation.ts'
 import { csv, exportItems, inBounds, limits, orientedPaper, paperBounds, partCounts, plan, pointsPerMm, segments, svg } from '../src/export.ts'
 import { pdf } from '../src/pdf.ts'
+import { closedShapeArea, entityDraft } from '../src/draft-properties.ts'
 
 const readRails = name => JSON.parse(readFileSync(new URL('../data/rails/'+name+'.json',import.meta.url),'utf8'))
 const tomix = readRails('tomix').map(part=>parsePart(part))
@@ -21,6 +22,25 @@ test('zoom preserves the world anchor and analytic geometry',()=>{
   const c=find('C280-45(F)').geometry[0]
   near(c.radius,280);near(c.sweep,45)
   near(distance(c.center,arcPoint(c,c.start+c.sweep)),280)
+})
+test('existing rectangular drawings retain their original dimension anchor in either direction',()=>{
+  const first={x:1400,y:900}, opposite={x:200,y:300}
+  const shape=rectangle(first,opposite)
+  assert.deepEqual(rectangleCorners(shape),[first,opposite])
+  assert.equal(rectangleCorners([...shape.slice(0,3),line(shape[3].a,{x:1400,y:880})]),undefined)
+  assert.equal(rectangleCorners(rectangle(first,{...opposite,y:first.y})),undefined)
+})
+test('draft properties use world anchors and find rotated rectangle interiors',()=>{
+  const shape={id:'desk',layer:'furniture',geometry:rectangle({x:20,y:10},{x:-80,y:50}),
+    pose:{x:100,y:50,angle:90}}
+  const draft=entityDraft(shape)
+  near(draft.at.x,90);near(draft.at.y,70)
+  assert.deepEqual([draft.kind,draft.width,draft.depth,draft.angle],['rect',100,40,90])
+  assert.equal(closedShapeArea(shape,{x:70,y:25}),4000)
+  assert.equal(closedShapeArea(shape,{x:110,y:25}),undefined)
+  const arc={...shape,geometry:[{kind:'arc',center:{x:0,y:0},radius:50,start:10,sweep:-45}]}
+  const curve=entityDraft(arc)
+  assert.deepEqual([curve.kind,curve.radius,curve.angle,curve.sweep],['arc',50,100,-45])
 })
 test('alignment guides use screen tolerance and only visible references',()=>{
   const bounds={min:{x:-20,y:-100},max:{x:200,y:100}}
