@@ -1,0 +1,4 @@
+node_modules/
+dist/
+.check/
+tomixrail_standard.pdf

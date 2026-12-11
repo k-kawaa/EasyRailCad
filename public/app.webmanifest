@@ -1,0 +1,12 @@
+{
+  "name": "EasyLiteCad",
+  "short_name": "EasyLiteCad",
+  "lang": "ja",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#121c24",
+  "theme_color": "#ffffff",
+  "icons": [{"src":"cad-icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]
+}
+

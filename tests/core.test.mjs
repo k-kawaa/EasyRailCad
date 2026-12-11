@@ -1,0 +1,161 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { View, alignmentGuides, angleError, arcPoint, distance, line } from '../src/geometry.ts'
+import { History, emptyLibrary, emptyProject, locatedPorts, origin, primitives } from '../src/model.ts'
+import { aligned, connectPlacement, mate, portKey, retainedConnections, snapTargets } from '../src/rails.ts'
+import { parseLibrary, parsePart, parseProject } from '../src/validation.ts'
+import { csv, exportItems, orientedPaper, paperBounds, partCounts, plan, pointsPerMm, segments, svg } from '../src/export.ts'
+import { pdf } from '../src/pdf.ts'
+
+const readRails = name => JSON.parse(readFileSync(new URL('../data/rails/'+name+'.json',import.meta.url),'utf8'))
+const tomix = readRails('tomix').map(part=>parsePart(part))
+const fixtures = readRails('test').map(part=>parsePart(part))
+const find = model => tomix.find(part=>part.model===model)
+const entity = (id,part,pose=origin) => ({id,part,pose,layer:'rail',geometry:[]})
+const near = (actual,expected,tolerance=1e-6) => assert.ok(Math.abs(actual-expected)<tolerance,`${actual} ≈ ${expected}`)
+test('zoom preserves the world anchor and analytic geometry',()=>{
+  const view=new View(), at={x:241,y:78}, before=view.world(at)
+  view.zoomAt(at,4.2)
+  near(distance(view.world(at),before),0)
+  const c=find('C280-45(F)').geometry[0]
+  near(c.radius,280);near(c.sweep,45)
+  near(distance(c.center,arcPoint(c,c.start+c.sweep)),280)
+})
+test('alignment guides use screen tolerance and only visible references',()=>{
+  const bounds={min:{x:-20,y:-100},max:{x:200,y:100}}
+  const first={x:0,y:0}, end={x:140,y:0}, hidden={x:4,y:110}
+  const vertical=alignmentGuides({x:4,y:-40},[first,end,hidden],1,bounds)
+  assert.deepEqual(vertical,[{axis:'x',reference:first}])
+  assert.deepEqual(alignmentGuides({x:4,y:-40},[first],3,bounds),[])
+  const horizontal=alignmentGuides({x:80,y:3},[first,end],1,bounds)
+  assert.deepEqual(horizontal,[{axis:'y',reference:end}])
+})
+test('TOMIX dimensions and routes have source evidence and consistent ports',()=>{
+  assert.equal(tomix.length, new Set(tomix.map(p=>p.id)).size)
+  assert.equal(tomix.length, new Set(tomix.map(p=>p.model)).size)
+  for(const part of tomix){
+    assert.equal(part.manufacturer,'TOMIX')
+    assert.equal(part.rail.source.file,'tomixrail_standard.pdf')
+    assert.equal(part.rail.source.state,'verified')
+    assert.ok([1,2].includes(part.rail.source.page))
+    assert.equal(part.rail.gauge,9)
+  }
+  near(distance(...find('S140(F)').rail.ports.map(p=>p.at)),140)
+  near(find('DS280(F)').rail.ports[2].at.y,37)
+  near(find('N-PR280-30(F)').rail.ports[2].angle,330)
+  near(find('N-PL280-30(F)').rail.ports[2].angle,30)
+  assert.deepEqual(find('X37-90(F)').rail.paths.map(p=>[p.from,p.to]),[['A','B'],['C','D']])
+})
+test('analytic mating closes an eight-piece circle and rejects cross-standard coupling',()=>{
+  const part=find('C280-45(F)'), first=entity('start',part), start=locatedPorts(first)[0]
+  let tail=locatedPorts(first)[1]
+  for(let i=1;i<8;i++){
+    const next=entity(String(i),part,mate(tail,part.rail.ports[0]))
+    const [head,end]=locatedPorts(next)
+    assert.ok(aligned(tail,head))
+    tail=end
+  }
+  assert.ok(aligned(tail,start))
+  near(angleError(tail.angle-start.angle-180),0)
+  assert.equal(aligned(tail,{...start,standard:'test-9'}),false)
+  assert.equal(fixtures[2].rail.paths.length,2)
+})
+test('rail snapping holds its candidate within the release radius and commits the chosen port',()=>{
+  const part=find('S140(F)'), local=part.rail.ports[0]
+  const [a,b]=['a','b'].map((id,i)=>locatedPorts(entity(id,part,{x:i*2,y:0,angle:0}))[1])
+  const occupied=new Set()
+  assert.equal(snapTargets([a,b],occupied,local,9,{x:143,y:0},1)[0],b)
+  assert.equal(snapTargets([a,b],occupied,local,9,{x:159,y:0},1,portKey(a))[0],a)
+  assert.deepEqual(snapTargets([a,b],occupied,local,9,{x:162,y:0},1,portKey(a)),[])
+  assert.deepEqual(snapTargets([a,b],new Set([portKey(a)]),local,9,a.at,1),[b])
+  const duplicate={...a,entity:'overlap'}
+  const newPorts=locatedPorts(entity('new',part,mate(a,local)))
+  const connection=connectPlacement(newPorts,[a,duplicate],occupied,{source:local.id,target:portKey(duplicate)})
+  assert.deepEqual(connection,[{a:{entity:'new',port:'A'},b:{entity:'overlap',port:'B'}}])
+  assert.ok(aligned(newPorts[0],duplicate))
+})
+test('shallow turnout branches take over the snap and rotate either end of a matching curve',()=>{
+  const curve=find('C541-15(F)')
+  for(const [model,angle] of [['N-PR541-15(F)',345],['N-PL541-15(F)',15]]){
+    const ports=locatedPorts(entity(model,find(model)))
+    const [,straight,branch]=ports
+    for(const zoom of [1,.6]){
+      const candidates=snapTargets(ports,new Set(),curve.rail.ports[0],9,branch.at,zoom,portKey(straight))
+      assert.equal(candidates[0],branch)
+      const manual=snapTargets(ports,new Set(),curve.rail.ports[0],9,branch.at,zoom,portKey(branch),portKey(straight))
+      assert.equal(manual[0],straight)
+      for(const local of curve.rail.ports){
+        const pose=mate(branch,local)
+        near(pose.angle,local.id==='A'?angle:(angle+165)%360)
+        const placed=locatedPorts(entity('curve',curve,pose))
+        assert.deepEqual(connectPlacement(placed,ports,new Set(),{source:local.id,target:portKey(branch)}),
+          [{a:{entity:'curve',port:local.id},b:{entity:model,port:'C'}}])
+      }
+    }
+  }
+})
+test('editing a connected placement breaks its invalid connection and history restores it',()=>{
+  const part=find('S140(F)'), a=entity('a',part),b=entity('b',part,{x:140,y:0,angle:0})
+  const source={...emptyProject(),entities:[a,b],connections:[{a:{entity:'a',port:'B'},b:{entity:'b',port:'A'}}]}
+  const history=new History(parseProject(source))
+  const edited={...source,entities:[a,{...b,pose:{...b.pose,x:141}}]}
+  assert.throws(()=>parseProject(edited),/接続/)
+  history.commit({...edited,connections:retainedConnections(edited)})
+  assert.deepEqual(history.project.connections,[])
+  assert.ok(history.undo());assert.equal(history.project.connections.length,1)
+  assert.ok(history.redo());assert.equal(history.project.connections.length,0)
+})
+test('a moved drawing loads its part snapshot independently of the user library',()=>{
+  const custom={...find('S140(F)'),id:'user-s140',name:'自作',manufacturer:'',
+    rail:{...find('S140(F)').rail,source:{state:'user'}}}
+  const lib=parseLibrary({...emptyLibrary(),parts:[custom]})
+  const data=JSON.stringify({...emptyProject(),entities:[entity('placed',lib.parts[0])]})
+  lib.parts[0].geometry.length=0
+  assert.equal(primitives(parseProject(JSON.parse(data)).entities[0]).length,1)
+  assert.throws(()=>parseLibrary({...emptyLibrary(),parts:[find('S140(F)')]}))
+})
+test('PDF page size and 100 mm at 1:1 and 1:2, and SVG and CSV dimensions',()=>{
+  const bounds={min:{x:0,y:0},max:{x:100,y:0}}
+  const items=[{shape:line(bounds.min,bounds.max),color:'#000000'}]
+  for(const factor of [1,2]){
+    const document=pdf(items,plan(bounds,210,297,10,factor))
+    const page=document.match(/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/).slice(1).map(Number)
+    near(page[0],210*pointsPerMm);near(page[1],297*pointsPerMm)
+    const [,x1,x2]=document.match(/([\d.]+) [\d.]+ m ([\d.]+) [\d.]+ l S/).map(Number)
+    near(x2-x1,100*pointsPerMm/factor)
+  }
+  assert.throws(()=>plan(bounds,100,150,10,1),/収まりません/)
+  assert.match(svg(items,bounds),/width="100mm"/)
+  assert.match(csv({...emptyProject(),entities:[entity('a',find('S140(F)')),entity('b',find('S140(F)'))]}),
+    /"TOMIX","S140\(F\)",".*",2,"標準"/)
+  const curve=find('C391-45(F)').geometry[0]
+  for(const {a,b,c,d} of segments(curve))for(let i=0;i<=100;i++){
+    const t=i/100, u=1-t
+    const p={x:u**3*a.x+3*u*u*t*c.x+3*u*t*t*d.x+t**3*b.x,
+      y:u**3*a.y+3*u*u*t*c.y+3*u*t*t*d.y+t**3*b.y}
+    near(distance(p,curve.center),curve.radius,.001)
+  }
+})
+test('fit to paper chooses the larger usable orientation and centers the whole layout',()=>{
+  const bounds={min:{x:-400,y:40},max:{x:600,y:140}}
+  const p=orientedPaper(bounds,210,297,10,0,'auto')
+  assert.deepEqual([p.width,p.height],[297,210])
+  near(p.denominator,1000/277)
+  const page=paperBounds(p)
+  near((bounds.min.x-page.min.x)/p.denominator,10)
+  near(bounds.min.y-page.min.y,page.max.y-bounds.max.y)
+  assert.throws(()=>orientedPaper(bounds,210,297,10,1,'auto'),/収まりません/)
+})
+test('rail joints produce one export marker per visible connection and counts include each placement',()=>{
+  const part=find('S140(F)')
+  const a=entity('a',part), b=entity('b',part,{x:140,y:0,angle:0})
+  const source={...emptyProject(),entities:[a,b,entity('third',find('C541-15(F)'))],
+    connections:[{a:{entity:'a',port:'B'},b:{entity:'b',port:'A'}}]}
+  const withJoints=exportItems(source,undefined,true,false,true)
+  assert.equal(withJoints.length,4)
+  near(withJoints[3].shape.a.x,140);near(withJoints[3].shape.b.x,140)
+  assert.equal(exportItems(source,new Set(['a']),true,false,true).length,1)
+  assert.deepEqual(partCounts(source,true).map(row=>[row.model,row.count]),[['C541-15(F)',1],['S140(F)',2]])
+})
+

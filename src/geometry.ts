@@ -1,0 +1,133 @@
+export type Point = { x: number; y: number }
+export type Pose = Point & { angle: number }
+export type Bounds = { min: Point; max: Point }
+export type Line = { kind: 'line'; a: Point; b: Point }
+export type AlignmentGuide = { axis: 'x' | 'y'; reference: Point }
+export function alignmentGuides(cursor: Point, references: Point[], zoom: number, visible: Bounds): AlignmentGuide[] {
+  let vertical:Point|undefined,horizontal:Point|undefined
+  let closestX=8/zoom,closestY=8/zoom
+  const minLength=12/zoom
+  for(const point of references) {
+    if(point.x<visible.min.x||point.x>visible.max.x||point.y<visible.min.y||point.y>visible.max.y)continue
+    const dx=Math.abs(point.x-cursor.x),dy=Math.abs(point.y-cursor.y)
+    if(dy>=minLength && (dx<closestX || dx===closestX && vertical && dy<Math.abs(vertical.y-cursor.y))){
+      vertical=point;closestX=dx
+    }
+    if(dx>=minLength && (dy<closestY || dy===closestY && horizontal && dx<Math.abs(horizontal.x-cursor.x))){
+      horizontal=point;closestY=dy
+    }
+  }
+  const guides:AlignmentGuide[]=[]
+  if(vertical)guides.push({axis:'x',reference:vertical})
+  if(horizontal)guides.push({axis:'y',reference:horizontal})
+  return guides
+}
+export type Arc = { kind: 'arc'; center: Point; radius: number; start: number; sweep: number }
+export type Primitive = Line | Arc | { kind: 'point'; at: Point } |
+  { kind: 'text'; at: Point; text: string; size: number; angle: number } |
+  { kind: 'dimension'; a: Point; b: Point; offset: number }
+export const radians = (angle: number) => angle * Math.PI / 180
+export const degrees = (angle: number) => angle * 180 / Math.PI
+export const wrap = (angle: number) => ((angle % 360) + 360) % 360
+export const angleError = (angle: number) => ((wrap(angle) + 180) % 360) - 180
+export const add = (a: Point, b: Point): Point => ({ x: a.x + b.x, y: a.y + b.y })
+export const sub = (a: Point, b: Point): Point => ({ x: a.x - b.x, y: a.y - b.y })
+export const scale = (a: Point, n: number): Point => ({ x: a.x * n, y: a.y * n })
+export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
+export const bearing = (a: Point, b: Point) => degrees(Math.atan2(b.y - a.y, b.x - a.x))
+export const polar = (length: number, angle: number): Point =>
+  ({ x: length * Math.cos(radians(angle)), y: length * Math.sin(radians(angle)) })
+export function transform(p: Point, pose: Pose): Point {
+  const angle = radians(pose.angle), cos = Math.cos(angle), sin = Math.sin(angle)
+  return { x: pose.x + p.x*cos - p.y*sin, y: pose.y + p.x*sin + p.y*cos }
+}
+export const onArc = (arc: Arc, angle: number) =>
+  Math.abs(arc.sweep) >= 360 || wrap((angle - arc.start) * Math.sign(arc.sweep)) <= Math.abs(arc.sweep)
+export const arcPoint = (arc: Arc, angle: number) => add(arc.center, polar(arc.radius, angle))
+export const line = (a: Point, b: Point): Line => ({ kind: 'line', a, b })
+export const rectangle = (a: Point, b: Point): Line[] => {
+  const c = { x: b.x, y: a.y }, d = { x: a.x, y: b.y }
+  return [line(a, c), line(c, b), line(b, d), line(d, a)]
+}
+export function dimensionParts(p: Extract<Primitive, { kind: 'dimension' }>): Primitive[] {
+  const offset = polar(p.offset, bearing(p.a, p.b) + 90)
+  const a = add(p.a, offset), b = add(p.b, offset)
+  return [line(p.a, a), line(p.b, b), line(a, b),
+    { kind: 'text', at: add(scale(add(a, b), .5), { x: 0, y: 2 }), angle: 0,
+      size: 7, text: `${Number(distance(p.a, p.b).toFixed(3))} mm` }]
+}
+export function place(p: Primitive, pose: Pose): Primitive {
+  switch (p.kind) {
+    case 'dimension':
+    case 'line': return { ...p, a: transform(p.a, pose), b: transform(p.b, pose) }
+    case 'arc': return { ...p, center: transform(p.center, pose), start: p.start + pose.angle }
+    case 'point': return { ...p, at: transform(p.at, pose) }
+    case 'text': return { ...p, at: transform(p.at, pose), angle: p.angle + pose.angle }
+  }
+}
+export function boundsOf(primitives: Primitive[]): Bounds | undefined {
+  let bounds: Bounds | undefined
+  function include(p: Point) {
+    if (!bounds) { bounds = { min: { ...p }, max: { ...p } }; return }
+    bounds.min.x = Math.min(bounds.min.x, p.x); bounds.min.y = Math.min(bounds.min.y, p.y)
+    bounds.max.x = Math.max(bounds.max.x, p.x); bounds.max.y = Math.max(bounds.max.y, p.y)
+  }
+  function visit(p: Primitive) {
+    switch (p.kind) {
+      case 'line': include(p.a); include(p.b); break
+      case 'arc':
+        for (const a of [p.start, p.start + p.sweep, ...[0,90,180,270].filter(a => onArc(p,a))])
+          include(arcPoint(p, a))
+        break
+      case 'point': include(p.at); break
+      case 'text':
+        for (const corner of [{x:0,y:-p.size/4},{x:Array.from(p.text).length*p.size,y:p.size}])
+          for (const x of [0,corner.x]) for (const y of [-p.size/4,corner.y])
+            include(transform({x,y},{...p.at,angle:p.angle}))
+        break
+      case 'dimension': dimensionParts(p).forEach(visit)
+    }
+  }
+  primitives.forEach(visit)
+  return bounds
+}
+export function hit(p: Primitive, at: Point, tolerance: number): boolean {
+  switch (p.kind) {
+    case 'line': {
+      const v = sub(p.b,p.a), w = sub(at,p.a)
+      const t = (v.x*w.x+v.y*w.y)/(v.x*v.x+v.y*v.y) || 0
+      return distance(at, add(p.a,scale(v,Math.max(0,Math.min(1,t))))) <= tolerance
+    }
+    case 'arc': return (onArc(p,bearing(p.center,at)) && Math.abs(distance(p.center,at)-p.radius)<=tolerance)
+      || [p.start,p.start+p.sweep].some(a=>distance(at,arcPoint(p,a))<=tolerance)
+    case 'point': return distance(p.at,at)<=tolerance
+    case 'text': {
+      const local = transform(sub(at,p.at),{x:0,y:0,angle:-p.angle})
+      return local.x>=-tolerance && local.x<=Array.from(p.text).length*p.size+tolerance &&
+        local.y>=-p.size/4-tolerance && local.y<=p.size+tolerance
+    }
+    case 'dimension': return dimensionParts(p).some(part=>hit(part,at,tolerance))
+  }
+}
+export function intersection(a: Line, b: Line): Point | undefined {
+  const u=sub(a.b,a.a), v=sub(b.b,b.a), w=sub(b.a,a.a)
+  const cross=(p:Point,q:Point)=>p.x*q.y-p.y*q.x
+  const denominator=cross(u,v)
+  if (!denominator) return
+  const t=cross(w,v)/denominator, s=cross(w,u)/denominator
+  if(t>=0 && t<=1 && s>=0 && s<=1) return add(a.a,scale(u,t))
+}
+export class View {
+  x = 0
+  y = 0
+  zoom = 1
+  screen(p: Point): Point { return { x: this.x + p.x*this.zoom, y: this.y - p.y*this.zoom } }
+  world(p: Point): Point { return { x: (p.x-this.x)/this.zoom, y: (this.y-p.y)/this.zoom } }
+  zoomAt(at: Point, factor: number) {
+    const point=this.world(at)
+    this.zoom=Math.min(100,Math.max(.005,this.zoom*factor))
+    this.x=at.x-point.x*this.zoom
+    this.y=at.y+point.y*this.zoom
+  }
+}
+

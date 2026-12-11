@@ -1,0 +1,602 @@
+import { add, alignmentGuides, arcPoint, bearing, boundsOf, distance, hit, intersection, line, place, rectangle, scale, sub, transform, wrap,
+  type Point, type Pose, type Primitive } from './geometry.ts'
+import { Surface, fit, overlap } from './canvas.ts'
+import { History, emptyProject, locatedPorts, origin, primitives, uid, type Entity, type Part, type Project } from './model.ts'
+import { compatible, connectPlacement, errors, mate, placePortAt, portKey, retainedConnections, snapTargets } from './rails.ts'
+import { parseProject } from './validation.ts'
+import { jsonDownload, read, selectJson, write } from './storage.ts'
+import { button, choices, decorateButton, dialog, element, field, input, numeric } from './ui.ts'
+import { PartLibrary } from './library.ts'
+import { exportDialog, partsDialog } from './export-ui.ts'
+
+const canvas=document.querySelector<HTMLCanvasElement>('#drawing')!
+const toolbar=document.querySelector<HTMLElement>('#toolbar')!
+const properties=document.querySelector<HTMLElement>('#properties')!
+const libraryPanel=document.querySelector<HTMLElement>('#library')!
+const status=document.querySelector<HTMLOutputElement>('#status')!
+const coords=document.querySelector<HTMLOutputElement>('#coords')!
+const surface=new Surface(canvas)
+const tools=[['select','選択'],['point','点'],['line','線分'],['polyline','ポリライン'],['rect','長方形'],
+  ['circle','円'],['arc','円弧'],['text','文字'],['dimension','寸法線'],['measure','測定']] as const
+type Tool=typeof tools[number][0]
+let tool:Tool='select', history=new History(), saved=history.project, layerId='room'
+let points:Point[]=[], cursor:Point={x:0,y:0}, part:Part|undefined, portIndex=0
+let heldTarget:string|undefined, manualTarget:string|undefined
+let ready=false, saveQueue=Promise.resolve(), clipboard:Entity[]=[]
+const selected=surface.selected
+const snapOptions={grid:true,end:true,mid:true,center:true,cross:true,port:true}
+let snapOn=true, ortho=false, alignParts=false
+const report=(message:string)=>{status.value=message}
+const problem=(error:unknown)=>report(error instanceof Error?error.message:String(error))
+const project=()=>history.project
+const selection=()=>project().entities.filter(e=>selected.has(e.id))
+const layer=()=>project().layers.find(l=>l.id===layerId)!
+const editable=(entity:Entity)=>project().layers.some(l=>l.id===entity.layer&&l.visible&&!l.locked)
+const dirty=()=>saved!==project()
+
+function recovery() {
+  if (!ready) return
+  const value=dirty()?project():undefined
+  saveQueue=saveQueue.then(()=>write('recovery',value)).catch(error=>report(`復旧データの保存に失敗しました。${String(error)}`))
+}
+function sync() {
+  const ids=new Set(project().entities.filter(editable).map(e=>e.id))
+  for(const id of selected) if(!ids.has(id)) selected.delete(id)
+  if(!project().layers.some(l=>l.id===layerId)) layerId=project().layers[0].id
+  surface.update(project());renderProperties();recovery()
+}
+function commit(next:Project) {
+  history.commit({...next,connections:retainedConnections(next)});sync()
+}
+function cancel() {
+  points=[];part=undefined;surface.preview=[];surface.mark=undefined;surface.box=undefined
+  library.clearSelection()
+  surface.previewGauge=undefined
+  surface.guides=[]
+  surface.connectionCandidates=[]
+  heldTarget=undefined;manualTarget=undefined
+  reverseButton.disabled=true
+  tool='select';toolSelect.value=tool;surface.request();report('選択')
+}
+function choosePart(value:Part) {
+  cancel();part=value;portIndex=0
+  reverseButton.disabled=!value.rail
+  surface.previewGauge=value.rail?.gauge
+  if(matchMedia('(max-width:850px)').matches)libraryPanel.hidden=true
+  if(value.rail && project().layers.some(l=>l.id==='rail')) layerId='rail'
+  report(`${value.name} を配置。Enterで確定、Escで中止`)
+  renderProperties();preview(cursor)
+}
+function addEntity(geometry:Primitive[],pose=origin,definition?:Part,preferred?:string) {
+  if(layer().locked||!layer().visible) throw new Error('表示されているロック解除済みレイヤーを選択してください')
+  const entity:Entity={id:uid(),layer:layerId,pose,geometry,part:definition?structuredClone(definition):undefined}
+  const ports=locatedPorts(entity)
+  const links=connectPlacement(ports,surface.ports,surface.occupied,
+    preferred&&ports[portIndex]?{source:ports[portIndex].id,target:preferred}:undefined)
+  selected.clear();selected.add(entity.id)
+  commit({...project(),entities:[...project().entities,entity],connections:[...project().connections,...links]})
+}
+function snap(at:Point) {
+  surface.mark=undefined
+  const anchor=points.at(-1)
+  if(anchor && ortho && !part) {
+    return Math.abs(at.x-anchor.x)>Math.abs(at.y-anchor.y)?{x:at.x,y:anchor.y}:{x:anchor.x,y:at.y}
+  }
+  if(!snapOn) return at
+  const radius=9/surface.view.zoom
+  const area={min:{x:at.x-radius,y:at.y-radius},max:{x:at.x+radius,y:at.y+radius}}
+  const candidates:Point[]=[], lines:Extract<Primitive,{kind:'line'}>[]=[]
+  if(snapOptions.grid) candidates.push({x:Math.round(at.x/10)*10,y:Math.round(at.y/10)*10})
+  if(snapOptions.port) candidates.push(...surface.ports.filter(p=>distance(at,p.at)<=radius).map(p=>p.at))
+  for(const drawing of surface.items) if(overlap(area,drawing.bounds)) for(const item of drawing.items) {
+    if(item.kind==='line') {
+      if(snapOptions.end) candidates.push(item.a,item.b)
+      if(snapOptions.mid) candidates.push(scale(add(item.a,item.b),.5))
+      if(snapOptions.cross && hit(item,at,radius)) lines.push(item)
+    }
+    if(item.kind==='arc') {
+      if(snapOptions.end) candidates.push(arcPoint(item,item.start),arcPoint(item,item.start+item.sweep))
+      if(snapOptions.mid) candidates.push(arcPoint(item,item.start+item.sweep/2))
+      if(snapOptions.center) candidates.push(item.center)
+    }
+    if(item.kind==='point' && snapOptions.end) candidates.push(item.at)
+  }
+  let nearest=radius
+  for(let i=0;i<lines.length;i++) for(let j=i+1;j<lines.length;j++){
+    const p=intersection(lines[i],lines[j]);if(p)candidates.push(p)
+  }
+  for(const p of candidates) {
+    const d=distance(p,at)
+    if(d<nearest){nearest=d;surface.mark=p}
+  }
+  return surface.mark??at
+}
+function freePose(at:Point):Pose {
+  const ports=part?.rail?.ports
+  if(!ports)return {...at,angle:0}
+  const local=ports[portIndex]
+  return placePortAt(at,local,wrap(ports[0].angle-local.angle))
+}
+function placement(at:Point) {
+  surface.guides=[]
+  surface.connectionCandidates=[]
+  const snapped=snap(at)
+  const local=part?.rail?.ports[portIndex]
+  if(local && part?.rail && snapOn && snapOptions.port) {
+    const candidates=snapTargets(surface.ports,surface.occupied,local,part.rail.gauge,at,surface.view.zoom,heldTarget,manualTarget)
+    if(manualTarget && !candidates.some(p=>portKey(p)===manualTarget))manualTarget=undefined
+    const target=candidates[0]
+    if(target) {
+      heldTarget=portKey(target)
+      const pose=mate(target,local)
+      surface.mark=target.at
+      surface.connectionCandidates=candidates.slice(1).map(p=>p.at)
+      const placed=locatedPorts({id:'',geometry:[],layer:layerId,pose,part})
+      const gapRadius=21/surface.view.zoom
+      let gap:ReturnType<typeof errors>|undefined
+      for(const p of placed)if(p.id!==local.id)for(const q of surface.ports){
+        if(q===target||!compatible(p,q)||surface.occupied.has(portKey(q)))continue
+        const error=errors(p,q)
+        if(error.distance<=gapRadius && (!gap||error.distance<gap.distance))gap=error
+      }
+      const label=`接続 ${local.id} → ${target.id} · 回転 ${Number(pose.angle.toFixed(2))}°${candidates.length>1?` · 接続先候補 ${candidates.length}件`:''}`
+      report(gap?`${label} · 次端の残差 ${gap.distance.toFixed(4)} mm / ${gap.angle.toFixed(4)}°`:label)
+      return pose
+    }
+  }
+  heldTarget=undefined;manualTarget=undefined
+  if(alignParts){
+    const {view}=surface
+    const guides=alignmentGuides(at,surface.alignmentPoints,view.zoom,{
+      min:view.world({x:0,y:canvas.clientHeight}),max:view.world({x:canvas.clientWidth,y:0}),
+    })
+    if(guides.length){
+      const aligned={...snapped}
+      for(const guide of guides)aligned[guide.axis]=guide.reference[guide.axis]
+      surface.guides=guides.map(guide=>line(guide.reference,aligned))
+      surface.mark=aligned
+      const description=guides.map(({axis,reference})=>axis==='x'?
+        `Xを整列 · 縦間隔 ${Math.abs(aligned.y-reference.y).toFixed(2)} mm`:
+        `Yを整列 · 横間隔 ${Math.abs(aligned.x-reference.x).toFixed(2)} mm`).join(' / ')
+      report(description)
+      return freePose(aligned)
+    }
+  }
+  if(part) report(`${part.name} · 自由配置${local?' / 接続元 '+local.id:''}`)
+  return freePose(snapped)
+}
+function shape(kind:Tool,a:Point,b:Point):Primitive[] {
+  if(kind==='line'||kind==='polyline'||kind==='measure') return [line(a,b)]
+  if(kind==='rect') return rectangle(a,b)
+  if(kind==='circle' && distance(a,b)>0) return [{kind:'arc',center:a,radius:distance(a,b),start:0,sweep:360}]
+  if(kind==='dimension') return [{kind:'dimension',a,b,offset:15}]
+  return []
+}
+function preview(at:Point) {
+  if(part) surface.preview=part.geometry.map(p=>place(p,placement(at)))
+  else if(tool!=='select') {
+    const b=snap(at), a=points.at(-1)
+    surface.preview=a?[...points.slice(1).map((p,i)=>line(points[i],p)),...shape(tool,a,b)]:[]
+  }
+  coords.value=`X ${at.x.toFixed(2)}   Y ${at.y.toFixed(2)} mm · ${(surface.view.zoom*100).toFixed(0)}% · ${selected.size} 選択`
+  surface.request()
+}
+function selectAt(at:Point,extend:boolean) {
+  const match=surface.items.findLast(item=>!item.layer.locked &&
+    item.items.some(p=>hit(p,at,Math.max(6/surface.view.zoom,(item.track?.gauge??0)*.925))))
+  const ids=match?.entity.group ? project().entities.filter(e=>e.group===match.entity.group && editable(e)).map(e=>e.id)
+    : match ? [match.entity.id]:[]
+  const remove=extend && ids.every(id=>selected.has(id))
+  if(!extend) selected.clear()
+  for(const id of ids) if(remove) selected.delete(id); else selected.add(id)
+  renderProperties();surface.request()
+}
+function finishPolyline() {
+  if(points.length<2) throw new Error('2点以上を指定してください')
+  addEntity(points.slice(1).map((p,i)=>line(points[i],p)));points=[];preview(cursor)
+}
+function accept(at:Point,extend=false) {
+  if(part){
+    const pose=placement(at)
+    addEntity([],pose,part,heldTarget)
+    heldTarget=undefined;manualTarget=undefined
+    preview(at)
+    return
+  }
+  if(tool==='select'){selectAt(at,extend);return}
+  const p=snap(at)
+  if(tool==='point') addEntity([{kind:'point',at:p}])
+  else if(tool==='text'||tool==='arc') numericDrawing(p)
+  else if(tool==='polyline') {points.push(p);preview(at);return}
+  else if(!points.length) {points=[p];report('次の点を指定');return}
+  else {
+    const a=points[0]
+    if(tool==='measure') report(`距離 ${distance(a,p).toFixed(3)} mm · 水平 ${(p.x-a.x).toFixed(3)} · 垂直 ${(p.y-a.y).toFixed(3)} · 角度 ${bearing(a,p).toFixed(3)}°`)
+    else {const items=shape(tool,a,p);if(items.length)addEntity(items)}
+    points=[]
+  }
+  preview(at)
+}
+function numericDrawing(at=cursor) {
+  const kind=part?'placement':tool==='select'?'line':tool
+  if(kind==='text'){annotationDialog(at);return}
+  const pose=freePose(at)
+  const x=input('number',pose.x),y=input('number',pose.y), x2=input('number',100),y2=input('number',0)
+  const relative=input('checkbox','');relative.checked=true
+  const angle=input('number',pose.angle), radius=input('number',100),sweep=input('number',90)
+  const offset=input('number',15)
+  const fields=[field('X (mm)',x),field('Y (mm)',y)]
+  if(['line','rect','polyline','dimension','measure'].includes(kind))
+    fields.push(field('第2点 X / ΔX (mm)',x2),field('第2点 Y / ΔY (mm)',y2),field('相対座標',relative))
+  if(kind==='circle'||kind==='arc')fields.push(field('半径 (mm)',radius))
+  if(kind==='arc')fields.push(field('中心角 (°)',sweep))
+  if(kind==='arc'||kind==='placement')fields.push(field('角度 (°)',angle))
+  if(kind==='dimension')fields.push(field('離れ (mm)',offset))
+  dialog('数値入力',fields,()=>{
+    const a={x:numeric(x),y:numeric(y)}
+    if(kind==='placement') {
+      if(part)addEntity([],{...a,angle:numeric(angle)},part)
+      return
+    }
+    let items:Primitive[]
+    if(kind==='point') items=[{kind:'point',at:a}]
+    else if(kind==='arc'||kind==='circle'){
+      const span=kind==='circle'?360:numeric(sweep)
+      if(numeric(radius)<=0||!span||Math.abs(span)>360)throw new Error('半径または中心角が範囲外です')
+      items=[{kind:'arc',center:a,radius:numeric(radius),start:kind==='circle'?0:numeric(angle),sweep:span}]
+    } else {
+      let b={x:numeric(x2),y:numeric(y2)}
+      if(relative.checked)b=add(a,b)
+      if(kind==='measure'){report(`距離 ${distance(a,b).toFixed(3)} mm · 角度 ${bearing(a,b).toFixed(3)}°`);return}
+      items=kind==='dimension'?[{kind:'dimension',a,b,offset:numeric(offset)}]:shape(kind,a,b)
+    }
+    if(items.length)addEntity(items)
+    points=[];preview(cursor)
+  })
+}
+function annotationDialog(at:Point,entity?:Entity) {
+  const existing=entity?primitives(entity)[0]:undefined
+  const text=existing?.kind==='text'?existing:undefined
+  const content=input('text',text?.text??''),size=input('number',text?.size??10),angle=input('number',text?.angle??0)
+  content.maxLength=10000
+  content.autofocus=true
+  const x=input('number',text?.at.x??at.x),y=input('number',text?.at.y??at.y)
+  dialog(entity?'文字を編集':'文字を配置',[field('内容',content),field('字高 (mm)',size),
+    field('角度 (°)',angle),field('X (mm)',x),field('Y (mm)',y)],()=>{
+    const height=numeric(size)
+    if(!content.value.trim()||height<=0)throw new Error('文字と正の字高を入力してください')
+    const annotation:Extract<Primitive,{kind:'text'}>={kind:'text',at:{x:numeric(x),y:numeric(y)},
+      text:content.value,size:height,angle:numeric(angle)}
+    if(!entity){addEntity([annotation]);return}
+    const current=project().entities.find(e=>e.id===entity.id)
+    if(!current||!editable(current))throw new Error('選択した文字を編集できません')
+    const local={...annotation,at:transform(sub(annotation.at,current.pose),{...origin,angle:-current.pose.angle}),
+      angle:annotation.angle-current.pose.angle}
+    commit({...project(),entities:project().entities.map(e=>e===current?{...e,geometry:[local]}:e)})
+  })
+}
+function edit(command:'delete'|'duplicate'|'group'|'ungroup') {
+  const items=selection()
+  if(!items.length)return
+  const current=project()
+  if(command==='duplicate'){
+    const ids=new Map(items.map(e=>[e.id,uid()])), groups=new Map<string,string>()
+    const copies=items.map(e=>{
+      if(e.group&&!groups.has(e.group))groups.set(e.group,uid())
+      return {...e,id:ids.get(e.id)!,group:e.group?groups.get(e.group):undefined,
+        pose:{...e.pose,x:e.pose.x+10,y:e.pose.y-10}}
+    })
+    const links=current.connections.flatMap(({a,b})=>ids.has(a.entity)&&ids.has(b.entity)?
+      [{a:{...a,entity:ids.get(a.entity)!},b:{...b,entity:ids.get(b.entity)!}}]:[])
+    selected.clear();copies.forEach(e=>selected.add(e.id))
+    commit({...current,entities:[...current.entities,...copies],connections:[...current.connections,...links]})
+  } else {
+    const group=command==='group'?uid():undefined
+    const entities=command==='delete'?current.entities.filter(e=>!selected.has(e.id)):
+      current.entities.map(e=>selected.has(e.id)?{...e,group}:e)
+    commit({...current,entities})
+  }
+}
+function transformSelection() {
+  const items=selection()
+  if(!items.length) return
+  const ref=items[0].pose
+  const x=input('number',ref.x),y=input('number',ref.y),angle=input('number',ref.angle)
+  const layerSelect=choices(project().layers.filter(l=>l.visible&&!l.locked).map(l=>[l.id,l.name] as [string,string]),items[0].layer)
+  const changeLayer=input('checkbox','')
+  const primitive=items.length===1 && !items[0].part && items[0].geometry.length===1 ? items[0].geometry[0]:undefined
+  const length=primitive?.kind==='line'?input('number',distance(primitive.a,primitive.b)):
+    primitive?.kind==='arc'?input('number',primitive.radius):undefined
+  dialog('選択プロパティ',[field('X (mm)',x),field('Y (mm)',y),field('回転 (°)',angle),
+    field('所属レイヤー変更',changeLayer),field('レイヤー',layerSelect),
+    ...(length?[field(primitive?.kind==='arc'?'半径 (mm)':'長さ (mm)',length)]:[])],()=>{
+    const a=numeric(angle)-ref.angle, anchor={x:numeric(x),y:numeric(y)}
+    const entities=project().entities.map(e=>{
+      if(!selected.has(e.id)) return e
+      const offset=place({kind:'point',at:sub(e.pose,ref)},{...anchor,angle:a})
+      const pose={...(offset.kind==='point'?offset.at:anchor),angle:e.pose.angle+a}
+      let geometry=e.geometry
+      if(length && primitive){
+        const n=numeric(length)
+        if(n<=0)throw new Error('正の寸法を入力してください')
+        if(primitive.kind==='arc')geometry=[{...primitive,radius:n}]
+        if(primitive.kind==='line'){
+          const delta=sub(primitive.b,primitive.a), old=distance(primitive.a,primitive.b)
+          geometry=[line(primitive.a,add(primitive.a,old?scale(delta,n/old):{x:n,y:0}))]
+        }
+      }
+      return {...e,pose,geometry,layer:changeLayer.checked?layerSelect.value:e.layer}
+    })
+    commit({...project(),entities})
+  })
+}
+function renderProperties() {
+  const layerOptions=project().layers.map(l=>[l.id,l.name] as [string,string])
+  const active=choices(layerOptions,layerId), row=element('div')
+  active.onchange=()=>{layerId=active.value;renderProperties()}
+  row.className='compact'
+  row.append(button('移動・回転',transformSelection),button('複製',()=>edit('duplicate')),
+    button('削除',()=>edit('delete')),button('グループ',()=>edit('group')),button('解除',()=>edit('ungroup')))
+  const items=selection()
+  const rail=items.length===1?items[0].part:undefined
+  properties.replaceChildren(element('h2',`プロパティ · ${items.length} 選択`),row)
+  if(rail){
+    const label=rail.model&&!rail.name.includes(rail.model)?`${rail.name} ${rail.model}`:rail.name
+    properties.append(element('p',`${label}${rail.rail?' · 軌間 '+rail.rail.gauge+' mm':''}`))
+  }
+  const arc=items.length===1?primitives(items[0]).find(p=>p.kind==='arc'):undefined
+  if(arc?.kind==='arc')properties.append(element('p',`半径 ${arc.radius} mm · 中心角 ${arc.sweep}°`))
+  if(items.length===1&&!items[0].part&&items[0].geometry.length===1&&items[0].geometry[0].kind==='text')
+    properties.append(button('文字を編集',()=>annotationDialog(origin,items[0])))
+  if(part?.rail) properties.append(button('接続元切替',cyclePort),button('接続先切替',cycleTarget))
+  properties.append(element('h2','レイヤー'),field('作図先',active),button('追加',()=>layerDialog()),button('設定',()=>layerDialog(layerId)))
+  for(const l of project().layers) {
+    const visible=input('checkbox',''), locked=input('checkbox',''), row=element('div')
+    visible.checked=l.visible;locked.checked=l.locked;row.className='compact'
+    const apply=()=>commit({...project(),layers:project().layers.map(old=>old.id===l.id?
+      {...old,visible:visible.checked,locked:locked.checked}:old)})
+    visible.onchange=apply;locked.onchange=apply
+    row.append(element('span',l.name),field('表示',visible),field('ロック',locked));properties.append(row)
+  }
+}
+function layerDialog(id?:string) {
+  const existing=project().layers.find(l=>l.id===id), name=input('text',existing?.name??''),color=input('color',existing?.color??'#b6cbd8')
+  dialog('レイヤー',[field('名称',name),field('色',color)],()=>{
+    if(!name.value.trim())throw new Error('名称を入力してください')
+    const value={id:id??uid(),name:name.value.trim(),color:color.value,visible:existing?.visible??true,locked:existing?.locked??false}
+    layerId=value.id
+    commit({...project(),layers:existing?project().layers.map(l=>l.id===id?value:l):[...project().layers,value]})
+  })
+}
+function zoomFit(onlySelected=false) {
+  const bounds=boundsOf(surface.items.filter(i=>!onlySelected||selected.has(i.entity.id)).flatMap(i=>i.items))
+  if(bounds)fit(surface.view,bounds,canvas.clientWidth,canvas.clientHeight)
+  surface.request()
+}
+const guard=()=>!dirty()||window.confirm('未保存の変更があります。現在の図面を閉じますか？')
+function replace(value:Project, restored=false) {
+  history=new History(value);saved=restored?emptyProject():value
+  selected.clear();cancel();sync();zoomFit()
+}
+async function openProject() {
+  const data=await selectJson()
+  if(data===undefined)return
+  const value=parseProject(data)
+  if(guard())replace(value)
+}
+function save() {
+  jsonDownload(`${project().name}.railcad.json`,project())
+  saved=project();recovery();report('図面のダウンロードを開始しました')
+}
+function saveAs() {
+  const name=input('text',project().name)
+  dialog('名前を付けて保存',[field('図面名',name)],()=>{
+    if(!name.value.trim())throw new Error('名前を入力してください')
+    commit({...project(),name:name.value.trim()});save()
+  })
+}
+function cyclePort() {
+  if(!part?.rail)return
+  portIndex=(portIndex+1)%part.rail.ports.length;preview(cursor)
+}
+function reverseRail() {
+  const rail=part?.rail
+  if(!rail)return
+  const current=rail.ports[portIndex].id
+  const path=rail.paths.find(path=>path.from===current||path.to===current)
+  if(!path)return
+  const other=path.from===current?path.to:path.from
+  portIndex=rail.ports.findIndex(port=>port.id===other)
+  preview(cursor)
+}
+function cycleTarget() {
+  if(!part?.rail||!snapOn||!snapOptions.port)return
+  const candidates=snapTargets(surface.ports,surface.occupied,part.rail.ports[portIndex],part.rail.gauge,cursor,surface.view.zoom,heldTarget)
+  if(!candidates.length)return
+  const index=candidates.findIndex(p=>portKey(p)===heldTarget)
+  manualTarget=portKey(candidates[(index+1)%candidates.length])
+  preview(cursor)
+}
+const toolSelect=choices(tools,tool)
+toolSelect.setAttribute('aria-label','作図ツール')
+function chooseTool(next:Tool) {
+  cancel();tool=next;toolSelect.value=next
+  if(next==='text'){
+    const notes=project().layers.find(layer=>layer.id==='notes'&&layer.visible&&!layer.locked)
+    if(notes)layerId=notes.id
+    report('文字を置く位置をクリックするか、数値入力を選択してください')
+  } else report(tools.find(t=>t[0]===tool)![1])
+  renderProperties()
+}
+toolSelect.onchange=()=>chooseTool(toolSelect.value as Tool)
+function toggle(text:string,action:(enabled:boolean)=>void,enabled=false) {
+  const node=button(text,()=>{enabled=!enabled;node.setAttribute('aria-pressed',String(enabled));action(enabled)})
+  node.setAttribute('aria-pressed',String(enabled));return node
+}
+function snapDialog() {
+  const names={grid:'グリッド (10 mm)',end:'端点',mid:'中点',center:'中心',cross:'線分交点',port:'レール端点'}
+  const inputs=Object.entries(names).map(([key,name])=>{
+    const k=key as keyof typeof snapOptions, node=input('checkbox','');node.checked=snapOptions[k]
+    return {k,node,label:field(name,node)}
+  })
+  dialog('スナップ設定',inputs.map(i=>i.label),()=>{for(const i of inputs)snapOptions[i.k]=i.node.checked})
+}
+function safely(action:()=>unknown) { try { Promise.resolve(action()).catch(problem) } catch(error){problem(error)} }
+const library=new PartLibrary(libraryPanel,choosePart,selection,report)
+document.addEventListener('keydown',event=>{
+  if(event.defaultPrevented||event.isComposing||document.querySelector('dialog[open]'))return
+  if(event.key.toLowerCase()==='r'&&part?.rail&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&
+    !(event.target instanceof Element&&event.target.closest('input,select,textarea,[contenteditable]'))){
+    event.preventDefault()
+    if(!event.repeat)reverseRail()
+    return
+  }
+  if(event.key!=='Escape')return
+  event.preventDefault()
+  selected.clear()
+  cancel()
+  renderProperties()
+  preview(cursor)
+})
+const fresh=()=>{if(guard())replace(emptyProject())}
+const undo=()=>{if(history.undo())sync()}
+const redo=()=>{if(history.redo())sync()}
+const confirmAction=()=>safely(()=>tool==='polyline'&&!part?finishPolyline():accept(cursor))
+const reverseButton=decorateButton(button('向き切替',reverseRail),'reverse',true)
+reverseButton.title='レールの向き切替 (R)'
+reverseButton.setAttribute('aria-keyshortcuts','R')
+reverseButton.disabled=true
+function toolbarGroup(label:string,...controls:HTMLElement[]) {
+  const group=element('div')
+  group.className='toolbar-group'
+  group.setAttribute('role','group')
+  group.setAttribute('aria-label',label)
+  group.append(...controls)
+  return group
+}
+toolbar.append(
+  toolbarGroup('ファイル',decorateButton(button('新規',fresh),'newFile'),
+    decorateButton(button('開く',()=>safely(openProject)),'open'),decorateButton(button('保存',save),'save'),
+    button('別名保存',saveAs),button('出力',()=>exportDialog(project(),selected)),button('部品表',()=>partsDialog(project()))),
+  toolbarGroup('履歴',decorateButton(button('元に戻す',undo),'undo'),decorateButton(button('やり直す',redo),'redo')),
+  toolbarGroup('配置',toolSelect,button('文字',()=>chooseTool('text')),button('数値入力',()=>numericDrawing()),reverseButton,
+    decorateButton(button('確定',confirmAction),'check'),decorateButton(button('中止',cancel),'cancel')),
+  toolbarGroup('表示・スナップ',decorateButton(button('全体表示',()=>zoomFit()),'fit'),button('選択表示',()=>zoomFit(true)),
+    decorateButton(toggle('グリッド',value=>{surface.grid=value;surface.request()},true),'grid'),
+    toggle('スナップ',value=>{snapOn=value;preview(cursor)},true),button('スナップ設定',snapDialog),
+    toggle('整列ガイド',value=>{alignParts=value;preview(cursor);if(!part)report(value?'整列ガイド有効。部品の配置時に表示します':'整列ガイド無効')}),
+    toggle('直交',value=>{ortho=value}),toggle('継ぎ目',value=>{surface.showJoints=value;surface.request()},true),
+    toggle('未接続端点',value=>{surface.showPorts=value;surface.request()})),
+  toolbarGroup('パネル',button('部品',()=>{libraryPanel.hidden=!libraryPanel.hidden}),
+    button('プロパティ',()=>{properties.hidden=!properties.hidden})))
+if(matchMedia('(max-width:850px)').matches){libraryPanel.hidden=true;properties.hidden=true}
+
+const pointers=new Map<number,Point>()
+let start:Point|undefined, last:Point|undefined, pan=false, gesture=false, drag=false
+const screen=(e:PointerEvent|WheelEvent):Point=>{
+  const rect=canvas.getBoundingClientRect();return{x:e.clientX-rect.left,y:e.clientY-rect.top}
+}
+const box=(a:Point,b:Point)=>({min:{x:Math.min(a.x,b.x),y:Math.min(a.y,b.y)},max:{x:Math.max(a.x,b.x),y:Math.max(a.y,b.y)}})
+canvas.onwheel=e=>{e.preventDefault();surface.view.zoomAt(screen(e),Math.exp(-Math.sign(e.deltaY)*.16));preview(surface.view.world(screen(e)))}
+canvas.onpointerdown=e=>{
+  if(e.button!==0 && e.button!==1)return
+  e.preventDefault();canvas.focus();canvas.setPointerCapture(e.pointerId)
+  const p=screen(e);pointers.set(e.pointerId,p)
+  if(pointers.size>1){gesture=true;surface.box=undefined;surface.request();return}
+  start=p;last=p;pan=e.button===1;gesture=false;drag=false
+}
+canvas.onpointermove=e=>{
+  const p=screen(e)
+  if(pointers.has(e.pointerId)){
+    const previous=pointers.get(e.pointerId)!
+    pointers.set(e.pointerId,p)
+    if(pointers.size===2){
+      const other=[...pointers.entries()].find(([id])=>id!==e.pointerId)![1]
+      const before=scale(add(previous,other),.5),after=scale(add(p,other),.5)
+      const old=distance(previous,other)
+      if(old>0)surface.view.zoomAt(before,distance(p,other)/old)
+      surface.view.x+=after.x-before.x;surface.view.y+=after.y-before.y
+    } else if(!gesture && last && start) {
+      if(pan){surface.view.x+=p.x-last.x;surface.view.y+=p.y-last.y}
+      else if(tool==='select'&&!part && distance(start,p)>5){
+        drag=true;surface.box=box(surface.view.world(start),surface.view.world(p))
+      }
+      last=p
+    }
+  }
+  cursor=surface.view.world(p);preview(cursor)
+}
+canvas.onpointerup=e=>{
+  if(!pointers.delete(e.pointerId)||gesture||pan)return
+  const at=surface.view.world(screen(e));cursor=at
+  if(drag && surface.box){
+    const bounds=surface.box
+    if(!e.shiftKey)selected.clear()
+    for(const item of surface.items)if(!item.layer.locked&&overlap(bounds,item.bounds))selected.add(item.entity.id)
+    surface.box=undefined;renderProperties();surface.request()
+  } else if(part && e.pointerType==='touch')preview(at)
+  else safely(()=>accept(at,e.shiftKey))
+}
+canvas.onpointercancel=e=>{pointers.delete(e.pointerId);gesture=true;surface.box=undefined;surface.request()}
+canvas.onkeydown=e=>{
+  const key=e.key.toLowerCase(), modifier=e.ctrlKey||e.metaKey
+  let action:(()=>unknown)|undefined
+  if(modifier){
+    if(key==='z')action=e.shiftKey?redo:undo
+    if(key==='y')action=redo
+    if(key==='s')action=e.shiftKey?saveAs:save
+    if(key==='o')action=openProject
+    if(key==='n')action=fresh
+    if(key==='a')action=()=>{for(const i of surface.items)if(!i.layer.locked)selected.add(i.entity.id);renderProperties();surface.request()}
+    if(key==='c')action=()=>{clipboard=structuredClone(selection())}
+    if(key==='v')action=()=>{
+      if(!clipboard.length||!layer().visible||layer().locked)return
+      const copies=clipboard.map(e=>({...e,id:uid(),group:undefined,layer:layerId,pose:{...e.pose,x:e.pose.x+10,y:e.pose.y-10}}))
+      selected.clear();copies.forEach(e=>selected.add(e.id))
+      commit({...project(),entities:[...project().entities,...copies]})
+    }
+  } else {
+    if(key==='delete')action=()=>edit('delete')
+    if(key==='f')action=()=>zoomFit()
+    if(key==='enter')action=confirmAction
+    if(key==='tab'&&part?.rail)action=e.shiftKey?cycleTarget:cyclePort
+  }
+  if(action){e.preventDefault();safely(action)}
+}
+window.onbeforeunload=e=>{if(dirty()){e.preventDefault();e.returnValue=''}}
+sync()
+void (async()=>{
+  await library.initialize()
+  try {
+    const data=await read('recovery')
+    if(data!==undefined && !dirty()) {
+      const restored=parseProject(data)
+      if(window.confirm('前回の自動保存から図面を復元しますか？')) replace(restored,true)
+      else await write('recovery',undefined)
+    }
+    if(!dirty())report('選択')
+  } catch(error){problem(error)}
+  finally{ready=true;if(dirty())recovery()}
+})()
+if('serviceWorker' in navigator && (import.meta as ImportMeta & { env?: { PROD: boolean } }).env?.PROD !== false) {
+  window.addEventListener('load',()=>{
+    navigator.serviceWorker.register(new URL('sw.js',document.baseURI)).then(async registration=>{
+      await navigator.serviceWorker.ready
+      const state=element('span','オフライン準備済み')
+      document.querySelector('footer')!.append(state)
+      const update=()=>{
+        const worker=registration.installing
+        if(!worker)return
+        state.textContent='オフラインデータを更新中'
+        worker.addEventListener('statechange',()=>{
+          if(worker.state==='installed')state.textContent='次回起動時に更新'
+          if(worker.state==='redundant')state.textContent='オフラインデータの更新を確認してください'
+        })
+      }
+      if(registration.waiting)state.textContent='次回起動時に更新'
+      registration.addEventListener('updatefound',update)
+      update()
+    }).catch(()=>report('オフラインキャッシュの準備に失敗しました'))
+  })
+}
+

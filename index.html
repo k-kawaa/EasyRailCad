@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>EasyLiteCad</title>
+  <link rel="stylesheet" href="./src/style.css">
+  <link rel="icon" href="./cad-icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="./app.webmanifest">
+</head>
+<body>
+  <header><strong>EasyLiteCad</strong><nav id="toolbar" aria-label="作図・編集"></nav></header>
+  <main>
+    <aside id="library" aria-label="部品ライブラリ"></aside>
+    <canvas id="drawing" tabindex="0" aria-label="作図領域"></canvas>
+    <aside id="properties" aria-label="プロパティ"></aside>
+  </main>
+  <footer><output id="status" aria-live="polite">初期化中</output><output id="coords"></output></footer>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>

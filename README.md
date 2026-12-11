@@ -1,0 +1,95 @@
+# EasyLiteCad
+
+部屋・家具・レイアウトボードを実寸 mm で作図し、TOMIXレールを配置する日本語のブラウザCADです。Vanilla TypeScript、Vite、Canvas 2D、IndexedDBを使用します。
+
+## 開発・静的配信
+
+### Dockerで開発・デバッグ
+
+Docker DesktopをLinuxコンテナモードで起動し、このディレクトリで実行します。Compose Watchを使い、ソースを保存するとコンテナ内のViteに反映されます。依存関係はイメージ内で `npm ci` により導入します。 [Docker Compose Watch](https://docs.docker.com/compose/how-tos/file-watch/)
+
+```sh
+docker compose up --build --watch cad
+```
+
+ブラウザで <http://localhost:5173> を開き、コンソールやソースを開発者ツールで確認できます。起動中のテストは別ターミナルから `docker compose exec cad npm test` で実行します。
+
+Service Worker、オフライン起動、PDF生成を本番ビルドで確認するときは、別ポートでプレビューを起動します。
+
+```sh
+docker compose --profile pwa up --build preview
+```
+
+プレビューは <http://localhost:4173> で開けます。開発とプレビューではポートが異なるため、IndexedDBとService Workerの保存領域も分かれます。停止は Ctrl+C または `docker compose down` です。
+
+### ローカルのNode.jsで開発
+
+Node.js 22.18 以上を使用します。
+
+```sh
+npm install
+npm run dev
+npm test
+npm run build
+npm run preview
+```
+
+配布時は `dist/` の内容を HTTPS の静的ホスティングに配置します。サブパス配信に対応するよう相対URLを使用しています。PWAの準備状態は画面下部に表示されます。作図データとマイライブラリはJSONで書き出せます。復旧データとマイライブラリのブラウザ内保存にはIndexedDBを使います。
+
+## レールを接続する
+
+部品パネルの「メーカー標準」で、カテゴリを開くか型番を検索し、プレビュー行をクリックします。既設レールの未接続端へポインターを近づけると、接続元端点が同位置に移動し、外向き接線が反対向きになるように回転します。候補は四角いマーカーとステータスで確認できます。クリックまたは「確定」で配置します。タッチではタップで候補を合わせてから「確定」を押します。
+
+分岐器では、支線端にカーソルを寄せると接続候補が支線側に切り替わり、カーブが支線端の接線方向に自動回転します。カーブの反対側をつなぐには Tab またはプロパティの「接続元切替」を使います。近接する接続先を手動で指定するには Shift+Tab または「接続先切替」を使います。「未接続端点」を有効にすると、接続できる位置を確認できます。閉路を合わせるときは、近くにある次端の距離・角度の残差が表示されます。
+
+カーブを反対向きに配置するには、配置中にツールバーの「向き切替」または R を使います。同じ経路の反対端を使い、接続先端点を保ったまま曲がる方向を切り替えます。自由配置中も使用できます。
+
+平行な線路の端を揃えるには「整列ガイド」を有効にします。既設部品の端点や基準点の真上・真下に近づけるとX座標を、真横に近づけるとY座標を揃えます。補助線が出た位置で確定すると、揃えた座標で配置されます。残る方向の間隔はステータスにmmで表示されます。接続スナップが可能な位置では接続が優先されます。
+
+一覧と作図画面の道床は、中心線と軌間から描いた模式表示です。道床幅は製品外形や干渉判定に使う寸法ではありません。
+
+Escで部品の配置をキャンセルし、一覧と図面の選択を解除できます。
+
+### TOMIX標準データ
+
+[製品定義](data/rails/tomix.json)に、提供された `tomixrail_standard.pdf` の全2ページを参照した104定義を収録しています。各定義に資料名、PDFページ、規格名と寸法の根拠を記録しています。軌間9 mmと規格名の読み方はメーカー資料も参照しました。分岐の左右、曲線半径と直線長は対応する公式製品情報と照合しました。 [TOMIX FAQ](https://www.tomytec.co.jp/support/faq.html) · [規格名の読み方](https://www.tomytec.co.jp/tomix/world/finetrack/ft_mark.htm) · [N-PR280-30(F)](https://www.tomytec.co.jp/tomix/products/n/1273.html) · [N-PR541-15(F)](https://www.tomytec.co.jp/tomix/products/n/1271.html) · [PR140-30(F)](https://www.tomytec.co.jp/tomix/products/n/1231.html)
+
+登録済みの寸法は中心線と接続端点に使用します。道床・橋梁の外形、可変レール、車止め、ダブルスリップ、ダブルクロス、三方・曲線ポイントなど、追加寸法や経路の確認が必要な項目は保留です。元PDFと確認用画像は配布資産から除外しています。
+
+## 出力
+
+「出力」でPDF、SVG、部品表CSVを選択できます。PDFの初期設定では余白内に図面を収め、用紙の縦・横を自動で選びます。指定縮尺で収まらない場合は「用紙に合わせる」で自動縮尺に切り替えられます。PDFはモデル座標を用紙上のポイントへ変換し、曲線をベクターで出力します。印刷では「実際のサイズ」または「100%」を選択してください。
+
+ツールバーの「継ぎ目」で、接続済みのレール境界を表示・非表示にできます。PDF・SVGは出力画面の「レールの継ぎ目」で個別に指定できます。「部品表」では型番ごとの使用数と合計を表示し、同じ集計をCSVで保存できます。
+
+ツールバーの「文字」で配置位置をクリックし、内容、字高、角度を入力します。配置済みの文字を選ぶとプロパティの「文字を編集」から修正できます。日本語を含むPDFでは、使用文字を収録した埋め込み可能な静的・単体TrueTypeフォント（.ttf）を選択してください。選択したフォントはPDF生成時に端末内で読み込み、PDFに埋め込みます。
+
+## Phase別の検証記録
+
+| Phase | 現状 |
+| --- | --- |
+| 0 | Node.js 26.15.0、npm 11.21.3、Vite 7.2.2 で開発サーバーの起動と strict 型検査を含む本番ビルドが成功。 |
+| 1 | 基本図形、選択、編集、レイヤー、履歴を実装。ズーム時のモデル座標をテスト。一般図形の寸法編集とスナップの組合せには未対応のケースがある。 |
+| 2 | TOMIX 104定義と架空レール3定義を追加。型番・経路の整合性、接続、曲線の閉路、候補の保持と確定を自動テスト。実物での接続は未検証。 |
+| 3–4 | 自作部品、JSON移行、接続、復旧を実装。ユーザー部品のスナップショットはライブラリから独立して再読込できることを自動テスト。IndexedDBの容量不足・複数タブは未検証。 |
+| 5 | PDF・SVG・CSV出力を実装。PDFの用紙寸法と100 mm線分の1:1・1:2、曲線近似誤差、SVGのmm寸法、CSV数量を自動検証。埋め込みフォントによる日本語をWindows PDFレンダラーと `pdftotext -enc UTF-8` で確認。グリッド出力は未実装、実印刷は未検証。 |
+| 6 | Manifest、Service Worker、タッチ操作を実装。Viteの本番成果物をルートと `/easylitecad/` で配信し、Windows版ヘッドレスChromeでS140を2本接続してJSON生成、オフライン再読込、作図、PDF生成を確認。ダウンロードは生成したBlobを検査。キャッシュ更新、タッチ実機、1000個配置時の操作性能は未検証。 |
+
+初回の本番ビルドでは、配布ファイルは7件、合計130,958バイトでした。Viteの計測では初期JSとCSSがgzip合計約25.45 kB、遅延読み込みのPDFモジュールがgzip約3.11 kBでした。
+
+開発サーバーには `npm run dev -- --host 127.0.0.1 --port 4196 --strictPort` を使用しました。本番プレビューは `npm run preview -- --host 127.0.0.1 --port 4197 --strictPort` と `npm run preview -- --host 127.0.0.1 --port 4199 --strictPort --base /easylitecad/` で起動し、`node .check/smoke-vite.mjs` と `node .check/smoke-vite-subpath.mjs` で確認しました。原資料の除外は `git check-ignore -v tomixrail_standard.pdf references/tomixrail_standard.pdf` で確認済みです。`.check/` は検証用の一時ディレクトリです。
+
+Docker構成は `docker compose config --quiet` と `docker compose --profile pwa config --quiet` が成功しました。この実行環境ではDocker Engineの名前付きパイプへのアクセスが拒否されるため、イメージのビルドとコンテナ起動は未確認です。
+
+レール一覧と整列ガイドの変更後に `npm test`（8件）、`npm run build`、`docker compose config --quiet` を実行しました。Windows版ヘッドレスChromeでは `node .check/library-final.mjs` でカテゴリ切替、一覧プレビュー、直線レール2本を同じX座標で配置してJSONに保存できることを確認しました。
+
+分岐端への接続スナップの変更後は `npm test`（9件）、`npm run build` が成功しました。Windows版ヘッドレスChromeで `node .check/turnout-snap.mjs` を実行し、N-PR541-15(F) の直線端から支線端へ候補を切り替え、C541-15(F) を345°に自動回転して接続関係をJSONに保存できることを確認しました。
+
+Escによる選択解除は `npm test`、`npm run build`、Windows版ヘッドレスChromeでの `node .check/escape-test.mjs` で確認しました。
+
+白基調のパネル、ツールバーのアイコン、曲線レールの向き切替は、`npm test`、`npm run build`、Windows版ヘッドレスChromeでの `node .check/reverse-ui.mjs` で確認しました。Chromeでは、接続先Cを保持してC541-15(F)のB端で保存できること、Rでも切り替わること、自由配置でも反対向きになることを確認しました。
+
+PDFの自動縮尺、継ぎ目、部品表、文字の配置・編集は、`npm test`（11件）、`npm run build`、Windows版ヘッドレスChromeでの `node .check/pdf-parts-text.mjs` で確認しました。
+
+日本語注記を含む図面を `node .check/annotation-pdf2.mjs` でブラウザからPDFに出力し、`pdftotext -enc UTF-8 .check/annotated-layout.pdf .check/annotated-layout.txt` で文字を確認しました。出力する文字を収録したフォントを選択する必要があります。
+

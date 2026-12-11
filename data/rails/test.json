@@ -1,0 +1,18 @@
+[
+  {
+    "id":"test-straight","revision":1,"name":"直線 100（試験用）","category":"直線","manufacturer":"","model":"TEST-S100","description":"架空の試験用レール",
+    "geometry":[{"kind":"line","a":{"x":0,"y":0},"b":{"x":100,"y":0}}],
+    "rail":{"gauge":9,"source":{"state":"test"},"ports":[{"id":"A","at":{"x":0,"y":0},"angle":180,"standard":"test-9"},{"id":"B","at":{"x":100,"y":0},"angle":0,"standard":"test-9"}],"paths":[{"from":"A","to":"B","segments":[0]}]}
+  },
+  {
+    "id":"test-curve","revision":1,"name":"曲線 R100・90°（試験用）","category":"曲線","manufacturer":"","model":"TEST-C100","description":"架空の試験用レール",
+    "geometry":[{"kind":"arc","center":{"x":0,"y":100},"radius":100,"start":270,"sweep":90}],
+    "rail":{"gauge":9,"source":{"state":"test"},"ports":[{"id":"A","at":{"x":0,"y":0},"angle":180,"standard":"test-9"},{"id":"B","at":{"x":100,"y":100},"angle":90,"standard":"test-9"}],"paths":[{"from":"A","to":"B","segments":[0]}]}
+  },
+  {
+    "id":"test-turnout","revision":1,"name":"分岐（試験用）","category":"分岐","manufacturer":"","model":"TEST-T","description":"架空の試験用レール",
+    "geometry":[{"kind":"line","a":{"x":0,"y":0},"b":{"x":100,"y":0}},{"kind":"arc","center":{"x":0,"y":100},"radius":100,"start":270,"sweep":90}],
+    "rail":{"gauge":9,"source":{"state":"test"},"ports":[{"id":"A","at":{"x":0,"y":0},"angle":180,"standard":"test-9"},{"id":"B","at":{"x":100,"y":0},"angle":0,"standard":"test-9"},{"id":"C","at":{"x":100,"y":100},"angle":90,"standard":"test-9"}],"paths":[{"from":"A","to":"B","segments":[0]},{"from":"A","to":"C","segments":[1]}]}
+  }
+]
+

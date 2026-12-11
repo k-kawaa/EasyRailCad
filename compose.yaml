@@ -1,0 +1,49 @@
+services:
+  cad:
+    build:
+      context: .
+      target: dev
+    init: true
+    ports:
+      - "127.0.0.1:5173:5173"
+    develop:
+      watch:
+        - action: sync
+          path: ./src
+          target: /app/src
+        - action: sync
+          path: ./data
+          target: /app/data
+        - action: sync
+          path: ./public
+          target: /app/public
+        - action: sync
+          path: ./tests
+          target: /app/tests
+        - action: sync
+          path: ./index.html
+          target: /app/index.html
+        - action: sync
+          path: ./tsconfig.json
+          target: /app/tsconfig.json
+        - action: sync
+          path: ./vite.config.js
+          target: /app/vite.config.js
+        - action: sync
+          path: ./service-worker.js
+          target: /app/service-worker.js
+        - action: rebuild
+          path: ./package.json
+        - action: rebuild
+          path: ./package-lock.json
+        - action: rebuild
+          path: ./Dockerfile
+
+  preview:
+    profiles: [pwa]
+    build:
+      context: .
+      target: preview
+    init: true
+    ports:
+      - "127.0.0.1:4173:4173"
