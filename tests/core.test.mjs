@@ -7,6 +7,7 @@ import { aligned, checkTrack, connectedPartIds, connectPlacement, mate, portKey,
 import { parseLibrary, parsePart, parseProject } from '../src/validation.ts'
 import { csv, exportItems, inBounds, limits, orientedPaper, paperBounds, partCounts, plan, pointsPerMm, segments, svg } from '../src/export.ts'
 import { pdf } from '../src/pdf.ts'
+import { railTemplate } from '../src/rail-editor.ts'
 import { closedShapeArea, entityDraft } from '../src/draft-properties.ts'
 
 const readRails = name => JSON.parse(readFileSync(new URL('../data/rails/'+name+'.json',import.meta.url),'utf8'))
@@ -15,6 +16,16 @@ const fixtures = readRails('test').map(part=>parsePart(part))
 const find = model => tomix.find(part=>part.model===model)
 const entity = (id,part,pose=origin) => ({id,part,pose,layer:'rail',geometry:[]})
 const near = (actual,expected,tolerance=1e-6) => assert.ok(Math.abs(actual-expected)<tolerance,`${actual} ≈ ${expected}`)
+test('custom rail forms derive compatible ports and routes for both curve directions',()=>{
+  for(const kind of ['line','arc','turnout']) for(const sweep of [45,-45]){
+    const generated=railTemplate(kind,120,280,sweep,9,'user-rail')
+    const part=parsePart({...find('S140(F)'),...generated,id:'custom',manufacturer:''},true)
+    assert.equal(part.rail.source.state,'user')
+    assert.equal(part.rail.ports.length,kind==='turnout'?3:2)
+    assert.equal(part.rail.paths.length,kind==='turnout'?2:1)
+    if(kind!=='line')near(angleError(part.rail.ports.at(-1).angle),sweep)
+  }
+})
 test('zoom preserves the world anchor and analytic geometry',()=>{
   const view=new View(), at={x:241,y:78}, before=view.world(at)
   view.zoomAt(at,4.2)

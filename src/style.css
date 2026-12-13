@@ -21,7 +21,12 @@ header strong { color: #142b3d; margin-inline-end: .3rem; font-size: 14px; lette
 .toolbar-controls > button:not(.icon-button) { height: 40px; padding-inline: .65rem; white-space: nowrap; }
 .toolbar-caption { font-size: 10px; color: var(--muted); line-height: 1.3; }
 .icon-button { position: relative; display: inline-flex; min-width: 36px; height: 36px; gap: .3rem; justify-content: center; align-items: center; padding: 0 .42rem; background: #fff; }
-.icon-button[hidden] { display: none; }
+.icon-button[hidden], .rail-editor-row[hidden] { display: none; }
+.rail-editor-row { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .3rem .55rem; margin-bottom: .45rem; }
+.rail-editor-row input, .rail-editor-row select { display: block; width: 100%; min-width: 0; }
+.rail-detail { min-width: 0; margin: .5rem 0; border: 1px solid var(--line); }
+.rail-detail .rail-editor-row { border-bottom: 1px solid var(--line); padding-bottom: .35rem; }
+.rail-editor-preview { display: block; width: 100%; background: #121c24; }
 .icon-button svg { width: 20px; height: 20px; flex: none; }
 .icon-button span { font-size: 11px; white-space: nowrap; }
 .icon-button:not(:disabled):hover, .icon-button[aria-pressed=true] { background: var(--active); color: #135b83; }

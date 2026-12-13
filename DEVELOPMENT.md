@@ -1,5 +1,7 @@
 # EasyRailCad 開発・検証ノート
 
+自作部品の登録画面の統合は `npm test`（18件）、`npm run build`、`node .check/rail-form.mjs` で確認しました。Windows版ヘッドレスChromeで、自作曲線のフォーム作成と詳細画面からの再保存、作図ツールバーからの家具登録、両方が同じIndexedDBのマイライブラリに入ることを確認しました。
+
 開発環境と検証の記録、および詳しい操作手順です。一般向けの概要と使い方は [README](README.md) を参照してください。実装にはVanilla TypeScript、Vite、Canvas 2D、IndexedDBを使用します。
 
 ## 開発・静的配信

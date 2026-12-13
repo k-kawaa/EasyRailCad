@@ -4,11 +4,13 @@ import { emptyLibrary, origin, primitives, uid, type Entity, type Library, type 
 import { parseLibrary, parsePart } from './validation.ts'
 import { jsonDownload, read, selectJson, write } from './storage.ts'
 import { button, choices, decorateButton, dialog, element, field, input, numeric } from './ui.ts'
+import { openRailEditor } from './rail-editor.ts'
 import testData from '../data/rails/test.json' with { type: 'json' }
 import tomixData from '../data/rails/tomix.json' with { type: 'json' }
 
 const standard=[...tomixData,...testData].map(value=>parsePart(value))
 const isTest=(part:Part)=>part.rail?.source.state==='test'
+const tomixStandard=standard.find(part=>part.manufacturer==='TOMIX')?.rail?.ports[0]?.standard
 const sources=[['standard','メーカー標準','rail'],['mine','マイライブラリ','library'],
   ['favorites','お気に入り','star'],['test','試験用','test']] as const
 type Source=typeof sources[number][0]
@@ -46,8 +48,7 @@ export class PartLibrary {
     this.controls.setAttribute('role','group')
     this.controls.setAttribute('aria-label','マイライブラリの操作')
     this.list.className='library-list'
-    this.controls.append(decorateButton(button('選択から登録',()=>this.edit()),'add'),
-      decorateButton(button('自作レール',()=>this.railDialog()),'edit'),
+    this.controls.append(decorateButton(button('部品登録',()=>this.registerSelection()),'add',true),
       decorateButton(button('JSON読込',()=>void this.import()),'import'),
       decorateButton(button('一括書出',()=>this.export()),'export'))
     const filters=element('div')
@@ -67,7 +68,20 @@ export class PartLibrary {
     this.selected=undefined
     this.list.querySelector('.part.is-selected')?.classList.remove('is-selected')
   }
-  registerSelection() { this.edit() }
+  registerSelection() {
+    const selected=this.selection()
+    const canRegister=selected.length>0&&!selected.some(entity=>entity.part?.rail)
+    const kind=choices([['drawing','図面の選択から登録'],['rail','自作レールを作成']],canRegister?'drawing':'rail')
+    kind.options[0].disabled=!canRegister
+    const help=element('p',canRegister?'どちらもマイライブラリに保存されます。':
+      '家具などを登録するには、先に図面で一般図形を選択してください。')
+    const panel=dialog('マイライブラリに登録',[field('登録する部品',kind),help],()=>{
+      panel.addEventListener('close',()=>{
+        if(kind.value==='rail')this.railDialog()
+        else this.edit()
+      },{once:true})
+    },'次へ')
+  }
   private activate(part:Part) {
     this.placePart(part)
     this.selected=this.source+':'+part.id
@@ -237,6 +251,12 @@ export class PartLibrary {
     const value=parsePart(part,true)
     const parts=this.data.parts.some(p=>p.id===part.id)?this.data.parts.map(p=>p.id===part.id?value:p):[...this.data.parts,value]
     await this.update({...this.data,parts})
+    this.source='mine';this.category.value='';this.search.value=''
+    const expanded=this.expanded.get('mine')??new Set<string>()
+    expanded.add(groupName(value))
+    this.expanded.set('mine',expanded)
+    this.render(true)
+    this.report(`「${value.name}」をマイライブラリに保存しました`)
   }
   private edit(existing?:Part) {
     const selected=this.selection()
@@ -249,32 +269,16 @@ export class PartLibrary {
     const x=input('number',bounds?.min.x??0), y=input('number',bounds?.min.y??0)
     const fields=[field('名前',name),field('カテゴリ',category),field('型番',model),field('説明',description)]
     if(!existing)fields.push(field('基準点 X (mm)',x),field('基準点 Y (mm)',y))
-    dialog(existing?'一般部品を編集':'図形を部品として登録',fields,async()=>{
+    dialog(existing?'マイライブラリ · 一般部品を編集':'マイライブラリ · 選択した図形を登録',fields,async()=>{
       await this.save({id:existing?.id??uid(),revision:(existing?.revision??0)+1,
         name:name.value.trim(),category:category.value,manufacturer:'',model:model.value,description:description.value,
         geometry:existing?.geometry??selected.flatMap(primitives).map(p=>place(p,{...origin,x:-numeric(x),y:-numeric(y)}))})
-      if(!existing){
-        this.source='mine';this.category.value='';this.search.value=''
-        this.expanded.get('mine')?.add(category.value||'その他')
-        this.render(true)
-        this.report(`「${name.value.trim()}」をマイライブラリに登録しました`)
-      }
-    })
+    },'マイライブラリに保存')
   }
   private railDialog(existing?:Part) {
-    const name=input('text',existing?.name??''), category=input('text',existing?.category??'自作レール')
-    const sample=structuredClone(existing??standard.find(isTest)!)
-    const data=element('textarea')
-    data.rows=14
-    data.value=JSON.stringify({geometry:sample.geometry,gauge:sample.rail?.gauge,ports:sample.rail?.ports,paths:sample.rail?.paths},null,2)
-    dialog('自作レールの定義',[field('名称',name),field('カテゴリ',category),
-      element('p','中心線と端点はローカル mm 座標、角度は度で入力します。経路の図形番号は0から始まります。'),
-      field('中心線・軌間・端点・経路 (JSON)',data)],()=>{
-      const value=JSON.parse(data.value)
-      return this.save({id:existing?.id??uid(),revision:(existing?.revision??0)+1,
-        name:name.value.trim(),category:category.value,manufacturer:'',model:'',description:'',
-        geometry:value.geometry,rail:{gauge:value.gauge,ports:value.ports,paths:value.paths,source:{state:'user'}}})
-    })
+    openRailEditor(existing,tomixStandard,value=>this.save({
+      ...value,id:existing?.id??uid(),revision:(existing?.revision??0)+1,manufacturer:'',
+    }))
   }
 }
 
