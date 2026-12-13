@@ -44,21 +44,29 @@ export function trackBounds(track: TrackDrawing): Bounds | undefined {
   const half=ballastWidth(track.gauge)/2
   return {min:{x:bounds.min.x-half,y:bounds.min.y-half},max:{x:bounds.max.x+half,y:bounds.max.y+half}}
 }
-function trace(ctx: CanvasRenderingContext2D, view: View, item: Track) {
+function trace(path: CanvasPath, view: View, item: Track) {
   if(item.kind==='line') {
     const a=view.screen(item.a), b=view.screen(item.b)
-    ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y)
+    path.moveTo(a.x,a.y);path.lineTo(b.x,b.y)
   } else {
     const center=view.screen(item.center), radius=item.radius*view.zoom
-    const start=-radians(item.start)
-    ctx.moveTo(center.x+Math.cos(start)*radius,center.y+Math.sin(start)*radius)
-    ctx.arc(center.x,center.y,radius,start,-radians(item.start+item.sweep),item.sweep>0)
+    path.arc(center.x,center.y,radius,-radians(item.start),-radians(item.start+item.sweep),item.sweep>0)
   }
 }
 function strokeTrack(ctx: CanvasRenderingContext2D, view: View, geometry: Track[], width: number, color: string) {
-  ctx.lineWidth=width;ctx.strokeStyle=color;ctx.beginPath()
-  for(const item of geometry)trace(ctx,view,item)
-  ctx.stroke()
+  if(!geometry.length)return
+  ctx.lineWidth=width;ctx.strokeStyle=color
+  const path=new Path2D()
+  for(const item of geometry){
+    if(item.kind==='line')trace(path,view,item)
+    else {
+      // Start the arc on an empty path so Canvas cannot insert a tiny connecting segment.
+      const arc=new Path2D()
+      trace(arc,view,item)
+      path.addPath(arc)
+    }
+  }
+  ctx.stroke(path)
 }
 type TrackStyle = { outline: string; fill: string; rail: string }
 const trackStyle: TrackStyle = {outline:'#84939c',fill:'#48545e',rail:'#e6ecef'}
