@@ -131,3 +131,5 @@ EasyRailCadへの名称変更後に `npm test`（12件）と `npm run build` を
 
 曲線レールの開放端の描画修正後、Windowsで `npm.cmd test`（18件）と `npm.cmd run build` を実行しました。ヘッドレスChromeで `node .check/rail-ends.mjs fixed` を実行し、曲線レールと左右の分岐器の円弧部分について、両端・8段階のズーム・3通りの回転角・3通りのデバイスピクセル比、計432条件で道床端のはみ出しがないことを画素比較で確認しました。`node .check/rail-ends-ui.mjs` で分岐側への接続・図面保存・ホイールによる拡大縮小も確認しました。他ブラウザとDocker上での再確認は未実施です。
 
+配置済みレールの移動スナップ追加後、Windowsで `npm.cmd test`（19件）と `npm.cmd run build` を実行しました。ヘッドレスChromeで `node .check/move-snap.mjs` と `node .check/drag-connected-final.mjs` を実行し、ドラッグと基準点からの移動、接続マーカー、接続済みレール一式の回転、既存接続と新しい接続のJSON保存、スナップ無効、Esc、Undo/Redo、ロック済み接続先の保護を確認しました。他ブラウザと実機タッチ操作は未検証です。
+

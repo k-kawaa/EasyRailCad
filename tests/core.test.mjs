@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { View, alignmentGuides, angleError, arcPoint, distance, line, rectangle, rectangleCorners } from '../src/geometry.ts'
+import { View, alignmentGuides, angleError, arcPoint, distance, line, rectangle, rectangleCorners, sub, transform } from '../src/geometry.ts'
 import { History, emptyLibrary, emptyProject, locatedPorts, origin, primitives } from '../src/model.ts'
-import { aligned, checkTrack, connectedPartIds, connectPlacement, mate, portKey, PortIndex, retainedConnections, snapTargets } from '../src/rails.ts'
+import { aligned, checkTrack, connectedPartIds, connectPlacement, mate, portKey, PortIndex, retainedConnections, snapMovedPorts, snapTargets } from '../src/rails.ts'
 import { parseLibrary, parsePart, parseProject } from '../src/validation.ts'
 import { csv, exportItems, inBounds, limits, orientedPaper, paperBounds, partCounts, plan, pointsPerMm, segments, svg } from '../src/export.ts'
 import { pdf } from '../src/pdf.ts'
@@ -105,6 +105,39 @@ test('rail snapping holds its candidate within the release radius and commits th
   const connection=connectPlacement(newPorts,[a,duplicate],occupied,{source:local.id,target:portKey(duplicate)})
   assert.deepEqual(connection,[{a:{entity:'new',port:'A'},b:{entity:'overlap',port:'B'}}])
   assert.ok(aligned(newPorts[0],duplicate))
+})
+test('moving coupled rails snaps an open end, rotates the whole assembly, and records the correct joint',()=>{
+  const rail=find('S140(F)'), pose={x:0,y:0,angle:12}
+  const first=entity('first',rail,pose)
+  const second=entity('second',rail,{...transform({x:140,y:0},pose),angle:pose.angle})
+  const [head,inside]=locatedPorts(first), [join,tail]=locatedPorts(second)
+  const [target]=locatedPorts(entity('fixed',rail,{x:300,y:0,angle:0}))
+  const closeTo={x:target.at.x,y:target.at.y+3}, delta=sub(closeTo,tail.at)
+  const others=[
+    {...target,entity:'occupied',at:closeTo},
+    {...target,entity:'incompatible',at:closeTo,standard:'different'},
+    {...target,entity:first.id,at:closeTo},
+    {...target,entity:'at-used-source',at:{x:closeTo.x+inside.at.x-tail.at.x,y:closeTo.y+inside.at.y-tail.at.y}},
+    target,
+  ]
+  const index=new PortIndex(others), nearPorts=(at,radius)=>index.near(at,radius)
+  const occupied=new Set([inside,join,others[0]].map(portKey))
+  const moving=new Set([first.id,second.id]), sources=[head,inside,join,tail]
+  const snap=snapMovedPorts(sources,nearPorts,occupied,moving,delta,1)
+  assert.equal(snap.source,tail)
+  assert.equal(snap.target,target)
+  near(snap.pose.angle,-12)
+  const apply=port=>({...port,at:transform(port.at,snap.pose),angle:port.angle+snap.pose.angle})
+  assert.ok(aligned(apply(inside),apply(join)))
+  assert.ok(aligned(apply(tail),target))
+  assert.deepEqual(connectPlacement(sources.map(apply),[target],occupied,
+    {source:tail.id,sourceEntity:tail.entity,target:portKey(target)}),[
+    {a:{entity:second.id,port:tail.id},b:{entity:target.entity,port:target.id}},
+  ])
+  const away=sub({x:target.at.x,y:target.at.y+18},tail.at)
+  assert.equal(snapMovedPorts(sources,nearPorts,occupied,moving,away,1),undefined)
+  assert.equal(snapMovedPorts(sources,nearPorts,occupied,moving,away,1,snap).target,target)
+  assert.equal(snapMovedPorts(sources,nearPorts,occupied,moving,away,2,snap),undefined)
 })
 test('shallow turnout branches take over the snap and rotate either end of a matching curve',()=>{
   const curve=find('C541-15(F)')

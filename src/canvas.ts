@@ -1,11 +1,11 @@
-import { View, add, arcPoint, bearing, boundsOf, dimensionParts, distance, polar, radians, scale, sub,
-  type Arc, type Bounds, type Line, type Point, type Primitive } from './geometry.ts'
+import { View, add, arcPoint, bearing, boundsOf, dimensionParts, distance, polar, radians, scale, sub, transform,
+  type Arc, type Bounds, type Line, type Point, type Pose, type Primitive } from './geometry.ts'
 import { primitives, locatedPorts, type Entity, type Layer, type Project } from './model.ts'
 import { checkTrack, endpointKey, jointLines, PortIndex } from './rails.ts'
 type Track = Line | Arc
 type TrackDrawing = { center: Track[]; rails: Track[]; gauge: number }
 export type Drawing = { entity: Entity; layer: Layer; items: Primitive[]; bounds: Bounds; track?: TrackDrawing }
-type DragPreview = { ids:Set<string>; items:Drawing[]; joints:Line[]; delta:Point }
+type DragPreview = { ids:Set<string>; items:Drawing[]; joints:Line[]; pose:Pose }
 
 // Display only. Actual ballast dimensions depend on the product.
 export const ballastWidth = (gauge: number) => gauge * 1.85
@@ -209,7 +209,7 @@ export class Surface {
     this.dragPreview={
       ids,items:this.items.filter(item=>ids.has(item.entity.id)),
       joints:jointLines(this.connections,this.ports.filter(port=>ids.has(port.entity))),
-      delta:{x:0,y:0},
+      pose:{x:0,y:0,angle:0},
     }
   }
   request() {
@@ -324,13 +324,22 @@ export class Surface {
   private drawOverlay(w:number,h:number) {
     const {ctx,view}=this
     if(this.dragPreview){
-      const {items,delta,joints}=this.dragPreview
+      const {items,pose,joints}=this.dragPreview
       const translated=new View()
       translated.zoom=view.zoom
-      translated.x=view.x+delta.x*view.zoom;translated.y=view.y-delta.y*view.zoom
-      const visible={min:translated.world({x:-6,y:h+6}),max:translated.world({x:w+6,y:-6})}
+      translated.x=view.x+pose.x*view.zoom;translated.y=view.y-pose.y*view.zoom
+      const inverse={x:0,y:0,angle:-pose.angle}
+      const corners=[{x:-6,y:-6},{x:w+6,y:-6},{x:w+6,y:h+6},{x:-6,y:h+6}]
+        .map(at=>transform(translated.world(at),inverse))
+      const visible={min:{x:Math.min(...corners.map(p=>p.x)),y:Math.min(...corners.map(p=>p.y))},
+        max:{x:Math.max(...corners.map(p=>p.x)),y:Math.max(...corners.map(p=>p.y))}}
+      ctx.save()
+      ctx.translate(translated.x,translated.y)
+      ctx.rotate(-radians(pose.angle))
+      ctx.translate(-translated.x,-translated.y)
       this.paintDrawings(ctx,translated,items,visible,undefined,true)
       if(this.showJoints)strokeTrack(ctx,translated,joints,1.4,'#182027')
+      ctx.restore()
     }
     ctx.lineWidth=1
     if(this.previewGauge) paintTrack(ctx,view,trackDrawing(this.preview,this.previewGauge),previewTrack)

@@ -2,9 +2,9 @@ import { add, alignmentGuides, angleError, arcPoint, bearing, boundsOf, distance
   rectangleCorners, scale, sub, transform, wrap,
   type Point, type Pose, type Primitive } from './geometry.ts'
 import { Surface, fit, overlap } from './canvas.ts'
-import { History, emptyProject, locatedPorts, origin, primitives, uid, type Entity, type Part, type Project } from './model.ts'
+import { History, emptyProject, locatedPorts, origin, primitives, uid, type Entity, type LocatedPort, type Part, type Project } from './model.ts'
 import { checkTrack, compatible, connectedPartIds, connectPlacement, errors, mate, placePortAt, portKey, retainedConnections,
-  snapReleasePixels, snapTargets } from './rails.ts'
+  positionTolerance, snapMovedPorts, snapReleasePixels, snapTargets, type MoveSnap } from './rails.ts'
 import { parseProject } from './validation.ts'
 import { jsonDownload, read, selectJson, write } from './storage.ts'
 import { button, choices, decorateButton, dialog, element, field, input, numeric } from './ui.ts'
@@ -29,8 +29,9 @@ let tool:Tool='select', history=new History(), saved=history.project, layerId='r
 let points:Point[]=[], cursor:Point={x:0,y:0}, part:Part|undefined, portIndex=0
 let heldTarget:string|undefined, manualTarget:string|undefined
 let ready=false, saveQueue=Promise.resolve(), clipboard:Entity[]=[]
-let moving:{ids:Set<string>;geometry:Primitive[];anchor?:Point}|undefined
-let pointerDrag:{ids:Set<string>;anchor:Point;blocked?:string}|undefined
+type Move = { ids:Set<string>; ports:LocatedPort[]; held?:MoveSnap }
+let moving:(Move & {geometry:Primitive[];anchor?:Point})|undefined
+let pointerDrag:(Move & {anchor:Point;blocked?:string})|undefined
 const pointers=new Map<number,Point>()
 let gesture=false
 let draftFields:ReturnType<typeof draftProperties>|undefined
@@ -51,6 +52,7 @@ function recovery() {
   saveQueue=saveQueue.then(()=>write('recovery',value)).catch(error=>report(`復旧データの保存に失敗しました。${String(error)}`))
 }
 function sync() {
+  if(moving)cancel()
   if(pointerDrag){
     clearPointerDrag()
     gesture=true
@@ -230,10 +232,12 @@ function preview(at:Point) {
     const pose=placement(at)
     surface.preview=part.geometry.map(p=>place(p,pose))
   }
+  else if(pointerDrag && surface.dragPreview){
+    surface.dragPreview.pose=movePose(pointerDrag,pointerDrag.anchor,at)
+  }
   else if(moving?.anchor){
-    const to=snap(at), delta=sub(to,moving.anchor)
-    surface.preview=moving.geometry.map(p=>place(p,{...delta,angle:0}))
-    report(`移動先を指定 · ΔX ${delta.x.toFixed(2)} / ΔY ${delta.y.toFixed(2)} mm`)
+    const pose=movePose(moving,moving.anchor,at,true)
+    surface.preview=moving.geometry.map(p=>place(p,pose))
   }
   else if(workspace==='draw'&&tool==='arc'){
     const p=snap(at),[center,start]=points
@@ -283,14 +287,48 @@ function moveTargets(selection:ReadonlySet<string>) {
   const label=blocked?current.layers.find(layer=>layer.id===blocked.layer)?.name:undefined
   return {ids,blocked:blocked?`接続先の「${label??'レイヤー'}」を表示してロックを解除すると移動できます`:undefined}
 }
-function translateSelection(selection:ReadonlySet<string>,delta:Point) {
-  if(!delta.x&&!delta.y)return
-  const {ids,blocked}=moveTargets(selection)
+function movePorts(ids:ReadonlySet<string>) {
+  return surface.ports.filter(port=>ids.has(port.entity)&&!surface.occupied.has(portKey(port)))
+}
+function movePose(move:Move,anchor:Point,at:Point,byClick=false):Pose {
+  surface.mark=undefined
+  const delta=sub(at,anchor)
+  move.held=snapOn&&snapOptions.port&&!(byClick&&ortho)?
+    snapMovedPorts(move.ports,(point,radius)=>surface.portsNear(point,radius),surface.occupied,
+      move.ids,delta,surface.view.zoom,move.held):undefined
+  if(move.held){
+    const {source,target,pose}=move.held
+    surface.mark=target.at
+    report(`移動して接続 ${source.id} → ${target.id} · 回転 ${Number(pose.angle.toFixed(2))}°`)
+    return pose
+  }
+  if(byClick){
+    const offset=sub(snap(at),anchor)
+    report(`移動先を指定 · ΔX ${offset.x.toFixed(2)} / ΔY ${offset.y.toFixed(2)} mm`)
+    return {...offset,angle:0}
+  }
+  report(move.ids.size>selected.size?`接続先も含めて ${move.ids.size} 点を移動中`:'移動中')
+  return {...delta,angle:0}
+}
+function commitMove(move:Move,pose:Pose) {
+  const {ids,blocked}=moveTargets(move.ids)
   if(blocked){report(blocked);return}
+  const changed=!!(pose.x||pose.y||pose.angle)
+  if(!changed&&!move.held)return
   const current=project()
-  const entities=current.entities.map(e=>ids.has(e.id)?{...e,pose:{...e.pose,...add(e.pose,delta)}}:e)
-  commit({...current,entities})
-  report('移動しました')
+  const entities=current.entities.map(e=>ids.has(e.id)?
+    {...e,pose:{...transform(e.pose,pose),angle:e.pose.angle+pose.angle}}:e)
+  const ports=entities.filter(e=>ids.has(e.id)).flatMap(locatedPorts)
+    .filter(port=>!surface.occupied.has(portKey(port)))
+  const targets=new Set<LocatedPort>()
+  for(const port of ports)for(const target of surface.portsNear(port.at,positionTolerance))
+    if(!ids.has(target.entity))targets.add(target)
+  const preferred=move.held
+  const links=connectPlacement(ports,[...targets],surface.occupied,preferred&&{
+    source:preferred.source.id,sourceEntity:preferred.source.entity,target:portKey(preferred.target),
+  })
+  if(changed||links.length)commit({...current,entities,connections:[...current.connections,...links]})
+  report(links.length?`移動して ${links.length} 箇所を接続しました`:'移動しました')
 }
 function finishDrawing(geometry:Primitive[],pose=origin) {
   addEntity(geometry,pose)
@@ -307,17 +345,16 @@ function startMove() {
   const {ids,blocked}=moveTargets(selected)
   if(blocked){report(blocked);return}
   cancel()
-  moving={ids,geometry:project().entities.filter(e=>ids.has(e.id)).flatMap(primitives)}
+  moving={ids,ports:movePorts(ids),geometry:project().entities.filter(e=>ids.has(e.id)).flatMap(primitives)}
   updateWorkspaceControls()
   report('移動の基準点を指定してください')
 }
 function acceptMove(at:Point) {
   if(!moving)return
-  const to=snap(at), old=moving.anchor
-  if(!old){moving.anchor=to;preview(at);return}
-  const delta=sub(to,old), ids=moving.ids
+  if(!moving.anchor){moving.anchor=snap(at);preview(at);return}
+  const move=moving, pose=movePose(move,moving.anchor,at,true)
   cancel()
-  translateSelection(ids,delta)
+  commitMove(move,pose)
 }
 function accept(at:Point,extend=false) {
   if(part){
@@ -784,6 +821,7 @@ toolbar.append(
 
 let start:Point|undefined, last:Point|undefined, pan=false
 function clearPointerDrag() {
+  if(pointerDrag)surface.mark=undefined
   pointerDrag=undefined
   if(surface.dragPreview){
     surface.dragPreview=undefined
@@ -810,7 +848,10 @@ canvas.onpointerdown=e=>{
   clearPointerDrag()
   if(e.button===0&&e.pointerType!=='touch'&&!e.shiftKey&&tool==='select'&&!part&&!moving&&selected.size){
     const anchor=surface.view.world(p), hit=drawingAt(anchor)
-    if(hit&&selected.has(hit.entity.id))pointerDrag={...moveTargets(selected),anchor}
+    if(hit&&selected.has(hit.entity.id)){
+      const targets=moveTargets(selected)
+      pointerDrag={...targets,ports:movePorts(targets.ids),anchor}
+    }
   }
 }
 function movePointer(e:PointerEvent) {
@@ -833,9 +874,7 @@ function movePointer(e:PointerEvent) {
           else if(!surface.dragPreview){
             surface.beginDrag(pointerDrag.ids)
             canvas.classList.add('is-dragging')
-            if(pointerDrag.ids.size>selected.size)report(`接続先も含めて ${pointerDrag.ids.size} 点を移動中`)
           }
-          if(surface.dragPreview)surface.dragPreview.delta=sub(surface.view.world(p),pointerDrag.anchor)
         } else surface.box=box(surface.view.world(start),surface.view.world(p))
       }
       last=p
@@ -848,10 +887,11 @@ function releasePointer(e:PointerEvent) {
   const p=screen(e), at=surface.view.world(p);cursor=at
   const travelled=start!==undefined&&distance(start,p)>5
   const drag=surface.dragPreview||travelled?pointerDrag:undefined
+  const pose=drag&&!drag.blocked?movePose(drag,drag.anchor,at):undefined
   clearPointerDrag()
   if(drag){
     if(drag.blocked)report(drag.blocked)
-    else translateSelection(drag.ids,sub(at,drag.anchor))
+    else if(pose)commitMove(drag,pose)
     preview(at)
   } else if(start&&tool==='select'&&!part&&!moving&&(surface.box||travelled)){
     const bounds=box(surface.view.world(start),at)

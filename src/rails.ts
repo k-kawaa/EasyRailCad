@@ -4,6 +4,8 @@ import { locatedPorts, origin, segmentEnds, type Connection, type Endpoint, type
 export const positionTolerance = 1e-6
 export const angleTolerance = 1e-6
 export const snapReleasePixels = 21
+const snapCapturePixels = 14
+const snapHoldAdvantage = 3
 export const endpointKey = (e: Endpoint) => JSON.stringify([e.entity,e.port])
 export const compatible = (a: LocatedPort, b: LocatedPort) =>
   a.entity!==b.entity && a.gauge===b.gauge && a.standard!=='' && a.standard===b.standard
@@ -89,20 +91,40 @@ export function jointLines(connections: Connection[], ports: LocatedPort[]) {
 export function snapTargets(ports: LocatedPort[], occupied: Set<string>, local: Port,
   gauge: number, cursor: Point, zoom: number, previous?: string, manual?: string): LocatedPort[] {
   if (!local.standard) return []
-  const holdAdvantage = 3 // CSS pixels
   const candidates=ports.flatMap(port=>{
     const key=portKey(port)
     if(port.standard!==local.standard || port.gauge!==gauge || occupied.has(key)) return []
     const pixels=distance(port.at,cursor)*zoom
     const held=key===previous || key===manual
-    return pixels<=(held?snapReleasePixels:14)?[{port,key,pixels,priority:pixels-(held?holdAdvantage:0)}]:[]
+    return pixels<=(held?snapReleasePixels:snapCapturePixels)?
+      [{port,key,pixels,priority:pixels-(held?snapHoldAdvantage:0)}]:[]
   })
   candidates.sort((a,b)=>Number(b.key===manual)-Number(a.key===manual)||a.priority-b.priority||
     a.pixels-b.pixels||a.key.localeCompare(b.key))
   return candidates.map(c=>c.port)
 }
+export type MoveSnap = { source: LocatedPort; target: LocatedPort; pose: Pose }
+export function snapMovedPorts(sources: LocatedPort[], near: (at: Point,radius: number)=>LocatedPort[],
+  occupied: ReadonlySet<string>, moving: ReadonlySet<string>, delta: Point, zoom: number, held?: MoveSnap): MoveSnap|undefined {
+  let best: {source: LocatedPort; target: LocatedPort; priority: number; angle: number}|undefined
+  for(const source of sources){
+    if(!source.standard||occupied.has(portKey(source)))continue
+    const at=add(source.at,delta)
+    for(const target of near(at,snapReleasePixels/zoom)){
+      if(moving.has(target.entity)||occupied.has(portKey(target))||!compatible(source,target))continue
+      const previous=source===held?.source&&target===held.target
+      const pixels=distance(at,target.at)*zoom
+      if(pixels>(previous?snapReleasePixels:snapCapturePixels))continue
+      const priority=pixels-(previous?snapHoldAdvantage:0)
+      const angle=angleError(target.angle+180-source.angle)
+      if(!best||priority<best.priority||priority===best.priority&&Math.abs(angle)<Math.abs(best.angle))
+        best={source,target,priority,angle}
+    }
+  }
+  if(best)return {source:best.source,target:best.target,pose:placePortAt(best.target.at,best.source,best.angle)}
+}
 export function connectPlacement(ports: LocatedPort[], targets: LocatedPort[], occupied: Set<string>,
-  preferred?: { source: string; target: string }): Connection[] {
+  preferred?: { source: string; sourceEntity?: string; target: string }): Connection[] {
   const used=new Set(occupied)
   const connections: Connection[]=[]
   const endpoint=(p:LocatedPort):Endpoint=>({entity:p.entity,port:p.id})
@@ -111,8 +133,9 @@ export function connectPlacement(ports: LocatedPort[], targets: LocatedPort[], o
     used.add(portKey(a));used.add(portKey(b))
   }
   if(preferred){
-    const a=ports.find(p=>p.id===preferred.source),b=targets.find(p=>portKey(p)===preferred.target)
-    if(a && b && !used.has(portKey(b)) && aligned(a,b))connect(a,b)
+    const a=ports.find(p=>p.id===preferred.source&&(preferred.sourceEntity===undefined||p.entity===preferred.sourceEntity))
+    const b=targets.find(p=>portKey(p)===preferred.target)
+    if(a && b && !used.has(portKey(a)) && !used.has(portKey(b)) && aligned(a,b))connect(a,b)
   }
   for(const port of ports){
     if(used.has(portKey(port)))continue
