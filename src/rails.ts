@@ -1,5 +1,5 @@
 import { add, angleError, distance, line, polar, sub, transform, wrap, type Point, type Pose } from './geometry.ts'
-import { locatedPorts, origin, segmentEnds, type Connection, type Endpoint, type LocatedPort, type Port, type Project } from './model.ts'
+import { locatedPorts, origin, segmentEnds, type Connection, type Endpoint, type Entity, type LocatedPort, type Port, type Project } from './model.ts'
 
 export const positionTolerance = 1e-6
 export const angleTolerance = 1e-6
@@ -51,33 +51,65 @@ export class PortIndex {
     return matches.sort((a,b)=>a-b).map(index=>this.ports[index])
   }
 }
-export function checkTrack(ports: LocatedPort[], occupied: Set<string>) {
-  const open=ports.filter(port=>!occupied.has(portKey(port)))
-  const gapLimit=5, angleLimit=15
-  const cell=(x:number,y:number)=>`${x},${y}`
-  const cells=new Map<string,LocatedPort[]>()
-  for(const port of open){
-    const key=cell(Math.floor(port.at.x/gapLimit),Math.floor(port.at.y/gapLimit))
-    const bucket=cells.get(key)
-    if(bucket)bucket.push(port)
-    else cells.set(key,[port])
+function routeComponents(ports: LocatedPort[],connections: Connection[],entities: Entity[]) {
+  const neighbors=new Map(ports.map(port=>[portKey(port),[] as string[]]))
+  const link=(a:string,b:string)=>{
+    const left=neighbors.get(a),right=neighbors.get(b)
+    if(left&&right){left.push(b);right.push(a)}
   }
+  for(const {a,b} of connections)link(endpointKey(a),endpointKey(b))
+  for(const {id,part} of entities)for(const {from,to} of part?.rail?.paths??[])
+    link(endpointKey({entity:id,port:from}),endpointKey({entity:id,port:to}))
+  const components=new Map<string,string>()
+  for(const key of neighbors.keys()){
+    if(components.has(key))continue
+    const visited=new Set([key])
+    for(const current of visited){
+      components.set(current,key)
+      for(const neighbor of neighbors.get(current)!)visited.add(neighbor)
+    }
+  }
+  return components
+}
+export function checkTrack(ports: LocatedPort[],connections: Connection[],entities: Entity[]) {
+  const occupied=new Set(connections.flatMap(({a,b})=>[endpointKey(a),endpointKey(b)]))
+  const unused=ports.filter(port=>!occupied.has(portKey(port)))
+  const index=new PortIndex(unused)
+  const gapLimit=5, angleLimit=15
+  const candidates=new Map<LocatedPort,{port:LocatedPort;distance:number;angle:number}[]>()
+  for(const port of unused){
+    if(!port.standard)continue
+    const nearby=index.near(port.at,gapLimit).flatMap(other=>{
+      if(!compatible(port,other))return []
+      const residual=errors(port,other)
+      return residual.angle<=angleLimit?[{port:other,...residual}]:[]
+    })
+    if(nearby.length)candidates.set(port,nearby)
+  }
+  const closures:{a:LocatedPort;b:LocatedPort;distance:number;angle:number}[]=[]
+  const closureEnds=new Set<LocatedPort>()
+  if(candidates.size){
+    const components=routeComponents(ports,connections,entities)
+    for(const [a,nearby] of candidates){
+      if(nearby.length!==1||closureEnds.has(a))continue
+      const {port:b,distance,angle}=nearby[0]
+      if(candidates.get(b)?.length!==1||components.get(portKey(a))!==components.get(portKey(b)))continue
+      if(distance<=positionTolerance&&angle<=angleTolerance)continue
+      closures.push({a,b,distance,angle});closureEnds.add(a);closureEnds.add(b)
+    }
+  }
+  const open=unused.filter(port=>!closureEnds.has(port))
   const near:{a:LocatedPort;b:LocatedPort}[]=[], paired=new Set<LocatedPort>()
   for(const a of open){
-    if(paired.has(a)||!a.standard)continue
-    const x=Math.floor(a.at.x/gapLimit),y=Math.floor(a.at.y/gapLimit)
+    if(paired.has(a))continue
     let best:LocatedPort|undefined, shortest=gapLimit
-    for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++){
-      for(const b of cells.get(cell(x+dx,y+dy))??[]){
-        if(paired.has(b)||!compatible(a,b))continue
-        const error=errors(a,b)
-        if(error.distance>shortest||error.angle>angleLimit)continue
-        best=b;shortest=error.distance
-      }
+    for(const {port:b,distance} of candidates.get(a)??[]){
+      if(closureEnds.has(b)||paired.has(b)||distance>shortest)continue
+      best=b;shortest=distance
     }
     if(best){near.push({a,b:best});paired.add(a);paired.add(best)}
   }
-  return {open,near}
+  return {open,near,closures}
 }
 export function jointLines(connections: Connection[], ports: LocatedPort[]) {
   const byKey=new Map(ports.map(port=>[portKey(port),port]))

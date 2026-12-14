@@ -64,13 +64,16 @@ function sync() {
 }
 function updateTrackCheck() {
   trackCheckStatus.hidden=!trackCheckOn
-  const result=trackCheckOn?checkTrack(surface.ports,surface.occupied):undefined
+  const result=trackCheckOn?checkTrack(surface.ports,project().connections,project().entities):undefined
   surface.trackCheck=result
   if(result){
     const summary=surface.ports.length?
       `線路チェック · 未接続 ${result.open.length}端${result.near.length?` · 要確認 ${result.near.length}箇所`:''}`:
       '線路チェック · 表示中のレールなし'
-    if(trackCheckStatus.value!==summary)trackCheckStatus.value=summary
+    const largest=result.closures.reduce<typeof result.closures[number]|undefined>(
+      (max,closure)=>!max||closure.distance>max.distance?closure:max,undefined)
+    const residual=largest?` · 閉路残差 ${result.closures.length>1?`${result.closures.length}箇所（最大） `:''}${largest.distance.toFixed(3)} mm / ${largest.angle.toFixed(3)}°`:''
+    if(trackCheckStatus.value!==summary+residual)trackCheckStatus.value=summary+residual
     trackCheckStatus.classList.toggle('has-near',result.near.length>0)
   } else trackCheckStatus.value=''
   surface.request()

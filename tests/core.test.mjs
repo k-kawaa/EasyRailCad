@@ -179,16 +179,57 @@ test('movement includes every physically connected part, while leaving other ass
 test('track check distinguishes normal open ends from a nearby unconnected joint',()=>{
   const part=find('S140(F)')
   const a=locatedPorts(entity('a',part)), b=locatedPorts(entity('b',part,{x:142,y:0,angle:0}))
-  const occupied=new Set()
-  const withGap=checkTrack([...a,...b],occupied)
+  const withGap=checkTrack([...a,...b],[],[])
   assert.equal(withGap.open.length,4)
   assert.deepEqual(withGap.near,[{a:a[1],b:b[0]}])
-  const closed=new Set([portKey(a[1]),portKey(b[0])])
-  assert.deepEqual(checkTrack([...a,...b],closed),{open:[a[0],b[1]],near:[]})
-  assert.deepEqual(checkTrack(a,closed),{open:[a[0]],near:[]})
+  const closed=[{a:{entity:'a',port:'B'},b:{entity:'b',port:'A'}}]
+  assert.deepEqual(checkTrack([...a,...b],closed,[]),{open:[a[0],b[1]],near:[],closures:[]})
+  assert.deepEqual(checkTrack(a,closed,[]),{open:[a[0]],near:[],closures:[]})
   for(const other of [{...b[0],standard:'test'}, {...b[0],angle:225}, {...b[0],at:{x:146,y:0}}]){
-    assert.deepEqual(checkTrack([a[1],other],occupied),{open:[a[1],other],near:[]})
+    assert.deepEqual(checkTrack([a[1],other],[],[]),{open:[a[1],other],near:[],closures:[]})
   }
+})
+test('track check reports the TOMIX turnout loop residual separately from open joints',()=>{
+  const left=entity('left',find('N-PL541-15(F)'))
+  const entities=[left], connections=[]
+  const attach=(previous,from,model,to)=>{
+    const part=find(model)
+    const next=entity(String(entities.length),part,
+      mate(locatedPorts(previous).find(port=>port.id===from),part.rail.ports.find(port=>port.id===to)))
+    entities.push(next)
+    connections.push({a:{entity:previous.id,port:from},b:{entity:next.id,port:to}})
+    return next
+  }
+  const first=attach(left,'C','S72.5(F)','A')
+  const curve=attach(first,'B','C541-15(F)','B')
+  const upper=attach(attach(curve,'A','S280(F)','A'),'B','S140(F)','A')
+  const tail=attach(attach(upper,'B','C541-15(F)','B'),'A','S72.5(F)','B')
+  const straight=attach(attach(attach(left,'B','S280(F)','A'),'B','S280(F)','A'),'B','S280(F)','A')
+  const right=attach(straight,'B','N-PR541-15(F)','B')
+  const ports=entities.flatMap(locatedPorts)
+  const check=checkTrack(ports,connections,entities)
+  assert.deepEqual(check.open.map(port=>[port.entity,port.id]),[[left.id,'A'],[right.id,'A']])
+  assert.equal(check.near.length,0)
+  assert.equal(check.closures.length,1)
+  const [closure]=check.closures
+  assert.deepEqual([closure.a.entity,closure.a.id,closure.b.entity,closure.b.id],[tail.id,'A',right.id,'C'])
+  near(closure.distance,.143658413769856)
+  near(closure.angle,0)
+
+  const disconnected=checkTrack(ports,connections,entities.filter(e=>e.id!==right.id))
+  assert.equal(disconnected.closures.length,0)
+  assert.equal(disconnected.near.length,1)
+  const shifted=ports.map(port=>port===closure.a?
+    {...port,at:{...port.at,x:port.at.x+2},angle:port.angle+3}:port)
+  const larger=checkTrack(shifted,connections,entities)
+  assert.equal(larger.near.length,0)
+  assert.equal(larger.closures.length,1)
+  near(larger.closures[0].distance,2.143658413769856)
+  near(larger.closures[0].angle,3)
+  const overlap={...closure.a,entity:'another'}
+  const ambiguous=checkTrack([...ports,overlap],connections,entities)
+  assert.equal(ambiguous.closures.length,0)
+  assert.equal(ambiguous.near.length,1)
 })
 test('port queries keep the distance boundary and order across index cells',()=>{
   const part=find('S140(F)')

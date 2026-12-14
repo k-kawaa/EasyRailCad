@@ -1,0 +1,966 @@
+{
+  "format": "railcad-project",
+  "version": 1,
+  "name": "無題",
+  "layers": [
+    {
+      "id": "room",
+      "name": "部屋・壁",
+      "color": "#b6cbd8",
+      "visible": true,
+      "locked": false
+    },
+    {
+      "id": "furniture",
+      "name": "家具",
+      "color": "#9acbc8",
+      "visible": true,
+      "locked": false
+    },
+    {
+      "id": "board",
+      "name": "レイアウトボード",
+      "color": "#dec18d",
+      "visible": true,
+      "locked": false
+    },
+    {
+      "id": "rail",
+      "name": "レール",
+      "color": "#9bd5a8",
+      "visible": true,
+      "locked": false
+    },
+    {
+      "id": "notes",
+      "name": "寸法・注記",
+      "color": "#f0c684",
+      "visible": true,
+      "locked": false
+    }
+  ],
+  "entities": [
+    {
+      "id": "d64bb9ae-750c-4acb-9f88-aec9cedfb926",
+      "layer": "rail",
+      "pose": {
+        "x": -584.6975365758744,
+        "y": 10,
+        "angle": 0
+      },
+      "geometry": [],
+      "part": {
+        "id": "tomix-n-pl541-15",
+        "revision": 1,
+        "name": "ポイント N-PL541-15(F)",
+        "category": "分岐",
+        "manufacturer": "TOMIX",
+        "model": "N-PL541-15(F)",
+        "description": "中心線・接続端点",
+        "geometry": [
+          {
+            "kind": "line",
+            "a": {
+              "x": 0,
+              "y": 0
+            },
+            "b": {
+              "x": 140,
+              "y": 0
+            }
+          },
+          {
+            "kind": "arc",
+            "center": {
+              "x": 0,
+              "y": 541
+            },
+            "radius": 541,
+            "start": -90,
+            "sweep": 15
+          }
+        ],
+        "rail": {
+          "gauge": 9,
+          "ports": [
+            {
+              "id": "A",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "angle": 180,
+              "standard": "tomix-fine-track-n"
+            },
+            {
+              "id": "B",
+              "at": {
+                "x": 140,
+                "y": 0
+              },
+              "angle": 0,
+              "standard": "tomix-fine-track-n"
+            },
+            {
+              "id": "C",
+              "at": {
+                "x": 140.02110340046372,
+                "y": 18.434127977614025
+              },
+              "angle": 15,
+              "standard": "tomix-fine-track-n"
+            }
+          ],
+          "paths": [
+            {
+              "from": "A",
+              "to": "B",
+              "segments": [
+                0
+              ]
+            },
+            {
+              "from": "A",
+              "to": "C",
+              "segments": [
+                1
+              ]
+            }
+          ],
+          "source": {
+            "state": "verified",
+            "page": 2,
+            "file": "tomixrail_standard.pdf",
+            "evidence": "分岐図と公式製品情報（品番 1272）。直線 140 mm、左分岐 R541 mm・15°。"
+          }
+        }
+      }
+    },
+    {
+      "id": "7d72d6c7-1d39-49f2-a9cb-4b89798377dc",
+      "layer": "rail",
+      "pose": {
+        "x": -444.67643317541064,
+        "y": 28.434127977614025,
+        "angle": 15
+      },
+      "geometry": [],
+      "part": {
+        "id": "tomix-s72_5",
+        "revision": 1,
+        "name": "ストレートレール S72.5(F)",
+        "category": "直線",
+        "manufacturer": "TOMIX",
+        "model": "S72.5(F)",
+        "description": "中心線・接続端点",
+        "geometry": [
+          {
+            "kind": "line",
+            "a": {
+              "x": 0,
+              "y": 0
+            },
+            "b": {
+              "x": 72.5,
+              "y": 0
+            }
+          }
+        ],
+        "rail": {
+          "gauge": 9,
+          "ports": [
+            {
+              "id": "A",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "angle": 180,
+              "standard": "tomix-fine-track-n"
+            },
+            {
+              "id": "B",
+              "at": {
+                "x": 72.5,
+                "y": 0
+              },
+              "angle": 0,
+              "standard": "tomix-fine-track-n"
+            }
+          ],
+          "paths": [
+            {
+              "from": "A",
+              "to": "B",
+              "segments": [
+                0
+              ]
+            }
+          ],
+          "source": {
+            "state": "verified",
+            "page": 1,
+            "file": "tomixrail_standard.pdf",
+            "evidence": "直線規格図・規格名。端点間 72.5 mm。"
+          }
+        }
+      }
+    },
+    {
+      "id": "94b8b4f8-70ae-4dd3-9aa0-96fe5be792a0",
+      "layer": "rail",
+      "pose": {
+        "x": -234.62570736898945,
+        "y": 65.6326367251608,
+        "angle": 180
+      },
+      "geometry": [],
+      "part": {
+        "id": "tomix-c541-15",
+        "revision": 1,
+        "name": "カーブレール C541-15(F)",
+        "category": "曲線",
+        "manufacturer": "TOMIX",
+        "model": "C541-15(F)",
+        "description": "中心線・接続端点",
+        "geometry": [
+          {
+            "kind": "arc",
+            "center": {
+              "x": 0,
+              "y": 541
+            },
+            "radius": 541,
+            "start": -90,
+            "sweep": 15
+          }
+        ],
+        "rail": {
+          "gauge": 9,
+          "ports": [
+            {
+              "id": "A",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "angle": 180,
+              "standard": "tomix-fine-track-n"
+            },
+            {
+              "id": "B",
+              "at": {
+                "x": 140.02110340046372,
+                "y": 18.434127977614025
+              },
+              "angle": 15,
+              "standard": "tomix-fine-track-n"
+            }
+          ],
+          "paths": [
+            {
+              "from": "A",
+              "to": "B",
+              "segments": [
+                0
+              ]
+            }
+          ],
+          "source": {
+            "state": "verified",
+            "page": 2,
+            "file": "tomixrail_standard.pdf",
+            "evidence": "曲線規格図の規格名と角度線。中心線 R541 mm・15°。"
+          }
+        }
+      }
+    },
+    {
+      "id": "ad91bed5-36b0-4172-b0ad-551637f68ee7",
+      "layer": "rail",
+      "pose": {
+        "x": -234.62570736898945,
+        "y": 65.6326367251608,
+        "angle": 0
+      },
+      "geometry": [],
+      "part": {
+        "id": "tomix-s280",
+        "revision": 1,
+        "name": "ストレートレール S280(F)",
+        "category": "直線",
+        "manufacturer": "TOMIX",
+        "model": "S280(F)",
+        "description": "中心線・接続端点",
+        "geometry": [
+          {
+            "kind": "line",
+            "a": {
+              "x": 0,
+              "y": 0
+            },
+            "b": {
+              "x": 280,
+              "y": 0
+            }
+          }
+        ],
+        "rail": {
+          "gauge": 9,
+          "ports": [
+            {
+              "id": "A",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "angle": 180,
+              "standard": "tomix-fine-track-n"
+            },
+            {
+              "id": "B",
+              "at": {
+                "x": 280,
+                "y": 0
+              },
+              "angle": 0,
+              "standard": "tomix-fine-track-n"
+            }
+          ],
+          "paths": [
+            {
+              "from": "A",
+              "to": "B",
+              "segments": [
+                0
+              ]
+            }
+          ],
+          "source": {
+            "state": "verified",
+            "page": 1,
+            "file": "tomixrail_standard.pdf",
+            "evidence": "直線規格図・規格名。端点間 280 mm。"
+          }
+        }
+      }
+    },
+    {
+      "id": "a16f4e76-0dce-4521-93de-0650e3ed7374",
+      "layer": "rail",
+      "pose": {
+        "x": 45.37429263101055,
+        "y": 65.6326367251608,
+        "angle": 0
+      },
+      "geometry": [],
+      "part": {
+        "id": "tomix-s140",
+        "revision": 1,
+        "name": "ストレートレール S140(F)",
+        "category": "直線",
+        "manufacturer": "TOMIX",
+        "model": "S140(F)",
+        "description": "中心線・接続端点",
+        "geometry": [
+          {
+            "kind": "line",
+            "a": {
+              "x": 0,
+              "y": 0
+            },
+            "b": {
+              "x": 140,
+              "y": 0
+            }
+          }
+        ],
+        "rail": {
+          "gauge": 9,
+          "ports": [
+            {
+              "id": "A",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "angle": 180,
+              "standard": "tomix-fine-track-n"
+            },
+            {
+              "id": "B",
+              "at": {
+                "x": 140,
+                "y": 0
+              },
+              "angle": 0,
+              "standard": "tomix-fine-track-n"
+            }
+          ],
+          "paths": [
+            {
+              "from": "A",
+              "to": "B",
+              "segments": [
+                0
+              ]
+            }
+          ],
+          "source": {
+            "state": "verified",
+            "page": 1,
+            "file": "tomixrail_standard.pdf",
+            "evidence": "直線規格図・規格名。端点間 140 mm。"
+          }
+        }
+      }
+    },
+    {
+      "id": "bb9e12da-1a39-4e6c-af4a-bbd18ce9718e",
+      "layer": "rail",
+      "pose": {
+        "x": 325.39539603147426,
+        "y": 47.19850874754667,
+        "angle": 165
+      },
+      "geometry": [],
+      "part": {
+        "id": "tomix-c541-15",
+        "revision": 1,
+        "name": "カーブレール C541-15(F)",
+        "category": "曲線",
+        "manufacturer": "TOMIX",
+        "model": "C541-15(F)",
+        "description": "中心線・接続端点",
+        "geometry": [
+          {
+            "kind": "arc",
+            "center": {
+              "x": 0,
+              "y": 541
+            },
+            "radius": 541,
+            "start": -90,
+            "sweep": 15
+          }
+        ],
+        "rail": {
+          "gauge": 9,
+          "ports": [
+            {
+              "id": "A",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "angle": 180,
+              "standard": "tomix-fine-track-n"
+            },
+            {
+              "id": "B",
+              "at": {
+                "x": 140.02110340046372,
+                "y": 18.434127977614025
+              },
+              "angle": 15,
+              "standard": "tomix-fine-track-n"
+            }
+          ],
+          "paths": [
+            {
+              "from": "A",
+              "to": "B",
+              "segments": [
+                0
+              ]
+            }
+          ],
+          "source": {
+            "state": "verified",
+            "page": 2,
+            "file": "tomixrail_standard.pdf",
+            "evidence": "曲線規格図の規格名と角度線。中心線 R541 mm・15°。"
+          }
+        }
+      }
+    },
+    {
+      "id": "c7817368-954a-4ef2-adfc-23316924f19c",
+      "layer": "rail",
+      "pose": {
+        "x": 395.4250184374317,
+        "y": 28.434127977613894,
+        "angle": 165
+      },
+      "geometry": [],
+      "part": {
+        "id": "tomix-s72_5",
+        "revision": 1,
+        "name": "ストレートレール S72.5(F)",
+        "category": "直線",
+        "manufacturer": "TOMIX",
+        "model": "S72.5(F)",
+        "description": "中心線・接続端点",
+        "geometry": [
+          {
+            "kind": "line",
+            "a": {
+              "x": 0,
+              "y": 0
+            },
+            "b": {
+              "x": 72.5,
+              "y": 0
+            }
+          }
+        ],
+        "rail": {
+          "gauge": 9,
+          "ports": [
+            {
+              "id": "A",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "angle": 180,
+              "standard": "tomix-fine-track-n"
+            },
+            {
+              "id": "B",
+              "at": {
+                "x": 72.5,
+                "y": 0
+              },
+              "angle": 0,
+              "standard": "tomix-fine-track-n"
+            }
+          ],
+          "paths": [
+            {
+              "from": "A",
+              "to": "B",
+              "segments": [
+                0
+              ]
+            }
+          ],
+          "source": {
+            "state": "verified",
+            "page": 1,
+            "file": "tomixrail_standard.pdf",
+            "evidence": "直線規格図・規格名。端点間 72.5 mm。"
+          }
+        }
+      }
+    },
+    {
+      "id": "4b8e05d6-5103-4785-9776-aa00e286f4fe",
+      "layer": "rail",
+      "pose": {
+        "x": -444.6975365758744,
+        "y": 10,
+        "angle": 0
+      },
+      "geometry": [],
+      "part": {
+        "id": "tomix-s280",
+        "revision": 1,
+        "name": "ストレートレール S280(F)",
+        "category": "直線",
+        "manufacturer": "TOMIX",
+        "model": "S280(F)",
+        "description": "中心線・接続端点",
+        "geometry": [
+          {
+            "kind": "line",
+            "a": {
+              "x": 0,
+              "y": 0
+            },
+            "b": {
+              "x": 280,
+              "y": 0
+            }
+          }
+        ],
+        "rail": {
+          "gauge": 9,
+          "ports": [
+            {
+              "id": "A",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "angle": 180,
+              "standard": "tomix-fine-track-n"
+            },
+            {
+              "id": "B",
+              "at": {
+                "x": 280,
+                "y": 0
+              },
+              "angle": 0,
+              "standard": "tomix-fine-track-n"
+            }
+          ],
+          "paths": [
+            {
+              "from": "A",
+              "to": "B",
+              "segments": [
+                0
+              ]
+            }
+          ],
+          "source": {
+            "state": "verified",
+            "page": 1,
+            "file": "tomixrail_standard.pdf",
+            "evidence": "直線規格図・規格名。端点間 280 mm。"
+          }
+        }
+      }
+    },
+    {
+      "id": "2f8c066c-6e41-4429-a8ff-56ffd2f4b938",
+      "layer": "rail",
+      "pose": {
+        "x": -164.69753657587438,
+        "y": 10,
+        "angle": 0
+      },
+      "geometry": [],
+      "part": {
+        "id": "tomix-s280",
+        "revision": 1,
+        "name": "ストレートレール S280(F)",
+        "category": "直線",
+        "manufacturer": "TOMIX",
+        "model": "S280(F)",
+        "description": "中心線・接続端点",
+        "geometry": [
+          {
+            "kind": "line",
+            "a": {
+              "x": 0,
+              "y": 0
+            },
+            "b": {
+              "x": 280,
+              "y": 0
+            }
+          }
+        ],
+        "rail": {
+          "gauge": 9,
+          "ports": [
+            {
+              "id": "A",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "angle": 180,
+              "standard": "tomix-fine-track-n"
+            },
+            {
+              "id": "B",
+              "at": {
+                "x": 280,
+                "y": 0
+              },
+              "angle": 0,
+              "standard": "tomix-fine-track-n"
+            }
+          ],
+          "paths": [
+            {
+              "from": "A",
+              "to": "B",
+              "segments": [
+                0
+              ]
+            }
+          ],
+          "source": {
+            "state": "verified",
+            "page": 1,
+            "file": "tomixrail_standard.pdf",
+            "evidence": "直線規格図・規格名。端点間 280 mm。"
+          }
+        }
+      }
+    },
+    {
+      "id": "cef96b41-3b25-44f7-834a-c5053d37ab01",
+      "layer": "rail",
+      "pose": {
+        "x": 115.30246342412562,
+        "y": 10,
+        "angle": 0
+      },
+      "geometry": [],
+      "part": {
+        "id": "tomix-s280",
+        "revision": 1,
+        "name": "ストレートレール S280(F)",
+        "category": "直線",
+        "manufacturer": "TOMIX",
+        "model": "S280(F)",
+        "description": "中心線・接続端点",
+        "geometry": [
+          {
+            "kind": "line",
+            "a": {
+              "x": 0,
+              "y": 0
+            },
+            "b": {
+              "x": 280,
+              "y": 0
+            }
+          }
+        ],
+        "rail": {
+          "gauge": 9,
+          "ports": [
+            {
+              "id": "A",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "angle": 180,
+              "standard": "tomix-fine-track-n"
+            },
+            {
+              "id": "B",
+              "at": {
+                "x": 280,
+                "y": 0
+              },
+              "angle": 0,
+              "standard": "tomix-fine-track-n"
+            }
+          ],
+          "paths": [
+            {
+              "from": "A",
+              "to": "B",
+              "segments": [
+                0
+              ]
+            }
+          ],
+          "source": {
+            "state": "verified",
+            "page": 1,
+            "file": "tomixrail_standard.pdf",
+            "evidence": "直線規格図・規格名。端点間 280 mm。"
+          }
+        }
+      }
+    },
+    {
+      "id": "61ed22b6-cc75-4c44-aa0e-173df311719f",
+      "layer": "rail",
+      "pose": {
+        "x": 535.3024634241256,
+        "y": 9.999999999999982,
+        "angle": 180
+      },
+      "geometry": [],
+      "part": {
+        "id": "tomix-n-pr541-15",
+        "revision": 1,
+        "name": "ポイント N-PR541-15(F)",
+        "category": "分岐",
+        "manufacturer": "TOMIX",
+        "model": "N-PR541-15(F)",
+        "description": "中心線・接続端点",
+        "geometry": [
+          {
+            "kind": "line",
+            "a": {
+              "x": 0,
+              "y": 0
+            },
+            "b": {
+              "x": 140,
+              "y": 0
+            }
+          },
+          {
+            "kind": "arc",
+            "center": {
+              "x": 0,
+              "y": -541
+            },
+            "radius": 541,
+            "start": 90,
+            "sweep": -15
+          }
+        ],
+        "rail": {
+          "gauge": 9,
+          "ports": [
+            {
+              "id": "A",
+              "at": {
+                "x": 0,
+                "y": 0
+              },
+              "angle": 180,
+              "standard": "tomix-fine-track-n"
+            },
+            {
+              "id": "B",
+              "at": {
+                "x": 140,
+                "y": 0
+              },
+              "angle": 0,
+              "standard": "tomix-fine-track-n"
+            },
+            {
+              "id": "C",
+              "at": {
+                "x": 140.02110340046372,
+                "y": -18.434127977614025
+              },
+              "angle": 345,
+              "standard": "tomix-fine-track-n"
+            }
+          ],
+          "paths": [
+            {
+              "from": "A",
+              "to": "B",
+              "segments": [
+                0
+              ]
+            },
+            {
+              "from": "A",
+              "to": "C",
+              "segments": [
+                1
+              ]
+            }
+          ],
+          "source": {
+            "state": "verified",
+            "page": 2,
+            "file": "tomixrail_standard.pdf",
+            "evidence": "分岐図と公式製品情報（品番 1271）。直線 140 mm、右分岐 R541 mm・15°。"
+          }
+        }
+      }
+    }
+  ],
+  "connections": [
+    {
+      "a": {
+        "entity": "7d72d6c7-1d39-49f2-a9cb-4b89798377dc",
+        "port": "A"
+      },
+      "b": {
+        "entity": "d64bb9ae-750c-4acb-9f88-aec9cedfb926",
+        "port": "C"
+      }
+    },
+    {
+      "a": {
+        "entity": "94b8b4f8-70ae-4dd3-9aa0-96fe5be792a0",
+        "port": "B"
+      },
+      "b": {
+        "entity": "7d72d6c7-1d39-49f2-a9cb-4b89798377dc",
+        "port": "B"
+      }
+    },
+    {
+      "a": {
+        "entity": "ad91bed5-36b0-4172-b0ad-551637f68ee7",
+        "port": "A"
+      },
+      "b": {
+        "entity": "94b8b4f8-70ae-4dd3-9aa0-96fe5be792a0",
+        "port": "A"
+      }
+    },
+    {
+      "a": {
+        "entity": "a16f4e76-0dce-4521-93de-0650e3ed7374",
+        "port": "A"
+      },
+      "b": {
+        "entity": "ad91bed5-36b0-4172-b0ad-551637f68ee7",
+        "port": "B"
+      }
+    },
+    {
+      "a": {
+        "entity": "bb9e12da-1a39-4e6c-af4a-bbd18ce9718e",
+        "port": "B"
+      },
+      "b": {
+        "entity": "a16f4e76-0dce-4521-93de-0650e3ed7374",
+        "port": "B"
+      }
+    },
+    {
+      "a": {
+        "entity": "c7817368-954a-4ef2-adfc-23316924f19c",
+        "port": "B"
+      },
+      "b": {
+        "entity": "bb9e12da-1a39-4e6c-af4a-bbd18ce9718e",
+        "port": "A"
+      }
+    },
+    {
+      "a": {
+        "entity": "4b8e05d6-5103-4785-9776-aa00e286f4fe",
+        "port": "A"
+      },
+      "b": {
+        "entity": "d64bb9ae-750c-4acb-9f88-aec9cedfb926",
+        "port": "B"
+      }
+    },
+    {
+      "a": {
+        "entity": "2f8c066c-6e41-4429-a8ff-56ffd2f4b938",
+        "port": "A"
+      },
+      "b": {
+        "entity": "4b8e05d6-5103-4785-9776-aa00e286f4fe",
+        "port": "B"
+      }
+    },
+    {
+      "a": {
+        "entity": "cef96b41-3b25-44f7-834a-c5053d37ab01",
+        "port": "A"
+      },
+      "b": {
+        "entity": "2f8c066c-6e41-4429-a8ff-56ffd2f4b938",
+        "port": "B"
+      }
+    },
+    {
+      "a": {
+        "entity": "61ed22b6-cc75-4c44-aa0e-173df311719f",
+        "port": "B"
+      },
+      "b": {
+        "entity": "cef96b41-3b25-44f7-834a-c5053d37ab01",
+        "port": "B"
+      }
+    }
+  ]
+}

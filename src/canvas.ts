@@ -304,6 +304,16 @@ export class Surface {
         ctx.moveTo(p.x+3,p.y);ctx.arc(p.x,p.y,3,0,Math.PI*2)
       }
       ctx.stroke()
+      ctx.strokeStyle='#79c7cf'
+      ctx.beginPath()
+      for(const {a,b} of this.trackCheck.closures){
+        if(excluded?.has(a.entity)||excluded?.has(b.entity))continue
+        const p=view.screen(scale(add(a.at,b.at),.5))
+        if(!inView(p))continue
+        ctx.moveTo(p.x,p.y-4);ctx.lineTo(p.x,p.y+4)
+        ctx.moveTo(p.x-4,p.y);ctx.lineTo(p.x+4,p.y)
+      }
+      ctx.stroke()
       ctx.strokeStyle='#ffc46c'
       for(const {a,b} of this.trackCheck.near){
         if(excluded?.has(a.entity)||excluded?.has(b.entity))continue
