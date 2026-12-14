@@ -44,6 +44,17 @@ export function transform(p: Point, pose: Pose): Point {
 export const onArc = (arc: Arc, angle: number) =>
   Math.abs(arc.sweep) >= 360 || wrap((angle - arc.start) * Math.sign(arc.sweep)) <= Math.abs(arc.sweep)
 export const arcPoint = (arc: Arc, angle: number) => add(arc.center, polar(arc.radius, angle))
+export function closestOnSegment(segment: Line|Arc, at: Point): Point {
+  if(segment.kind==='line'){
+    const direction=sub(segment.b,segment.a), offset=sub(at,segment.a)
+    const t=(offset.x*direction.x+offset.y*direction.y)/(direction.x**2+direction.y**2)||0
+    return add(segment.a,scale(direction,Math.max(0,Math.min(1,t))))
+  }
+  const angle=bearing(segment.center,at)
+  if(onArc(segment,angle))return arcPoint(segment,angle)
+  const start=arcPoint(segment,segment.start),end=arcPoint(segment,segment.start+segment.sweep)
+  return distance(at,start)<=distance(at,end)?start:end
+}
 export const line = (a: Point, b: Point): Line => ({ kind: 'line', a, b })
 export const rectangle = (a: Point, b: Point): Line[] => {
   const c = { x: b.x, y: a.y }, d = { x: a.x, y: b.y }
@@ -101,11 +112,7 @@ export function boundsOf(primitives: Primitive[]): Bounds | undefined {
 }
 export function hit(p: Primitive, at: Point, tolerance: number): boolean {
   switch (p.kind) {
-    case 'line': {
-      const v = sub(p.b,p.a), w = sub(at,p.a)
-      const t = (v.x*w.x+v.y*w.y)/(v.x*v.x+v.y*v.y) || 0
-      return distance(at, add(p.a,scale(v,Math.max(0,Math.min(1,t))))) <= tolerance
-    }
+    case 'line': return distance(at,closestOnSegment(p,at))<=tolerance
     case 'arc': return (onArc(p,bearing(p.center,at)) && Math.abs(distance(p.center,at)-p.radius)<=tolerance)
       || [p.start,p.start+p.sweep].some(a=>distance(at,arcPoint(p,a))<=tolerance)
     case 'point': return distance(p.at,at)<=tolerance
@@ -124,6 +131,22 @@ export function intersection(a: Line, b: Line): Point | undefined {
   if (!denominator) return
   const t=cross(w,v)/denominator, s=cross(w,u)/denominator
   if(t>=0 && t<=1 && s>=0 && s<=1) return add(a.a,scale(u,t))
+}
+export function arcIntersections(segment:Line, arc:Arc):Point[] {
+  const length=distance(segment.a,segment.b)
+  if(!length)return []
+  const direction=scale(sub(segment.b,segment.a),1/length)
+  const offset=sub(arc.center,segment.a)
+  const along=offset.x*direction.x+offset.y*direction.y
+  const across=offset.x*direction.y-offset.y*direction.x
+  const squared=arc.radius**2-across**2
+  if(squared<0)return []
+  const span=Math.sqrt(squared)
+  return (span?[along-span,along+span]:[along]).flatMap(t=>{
+    if(t<0||t>length)return []
+    const at=add(segment.a,scale(direction,t))
+    return onArc(arc,bearing(arc.center,at))?[at]:[]
+  })
 }
 export class View {
   x = 0

@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { View, alignmentGuides, angleError, arcPoint, distance, line, rectangle, rectangleCorners, sub, transform } from '../src/geometry.ts'
+import { View, alignmentGuides, angleError, arcIntersections, arcPoint, closestOnSegment, distance, line,
+  rectangle, rectangleCorners, sub, transform } from '../src/geometry.ts'
 import { History, emptyLibrary, emptyProject, locatedPorts, origin, primitives } from '../src/model.ts'
 import { aligned, checkTrack, connectedPartIds, connectPlacement, mate, portKey, PortIndex, retainedConnections, snapMovedPorts, snapTargets } from '../src/rails.ts'
 import { parseLibrary, parsePart, parseProject } from '../src/validation.ts'
@@ -17,6 +18,19 @@ const fixtures = readRails('test').map(part=>parsePart(part))
 const find = model => tomix.find(part=>part.model===model)
 const entity = (id,part,pose=origin) => ({id,part,pose,layer:'rail',geometry:[]})
 const near = (actual,expected,tolerance=1e-6) => assert.ok(Math.abs(actual-expected)<tolerance,`${actual} ≈ ${expected}`)
+test('measurement snap projects to line and arc interiors and clamps to their endpoints',()=>{
+  const segment=line({x:20,y:15},{x:20,y:45})
+  assert.deepEqual(closestOnSegment(segment,{x:25,y:32}),{x:20,y:32})
+  assert.deepEqual(closestOnSegment(segment,{x:25,y:55}),segment.b)
+  const arc={kind:'arc',center:{x:3,y:-4},radius:20,start:30,sweep:-60}
+  assert.deepEqual(closestOnSegment(arc,{x:30,y:-4}),{x:23,y:-4})
+  near(distance(closestOnSegment(arc,{x:3,y:26}),arcPoint(arc,30)),0)
+  near(distance(closestOnSegment(arc,{x:3,y:-34}),arcPoint(arc,-30)),0)
+  near(distance(closestOnSegment({...arc,sweep:360},{x:-10,y:-4}),{x:-17,y:-4}),0)
+  assert.deepEqual(arcIntersections(line({x:-30,y:-4},{x:30,y:-4}),arc),[{x:23,y:-4}])
+  assert.deepEqual(arcIntersections(line({x:15,y:-9},{x:15,y:1}),arc),[])
+  assert.deepEqual(arcIntersections(line({x:23,y:-9},{x:23,y:1}),arc),[{x:23,y:-4}])
+})
 test('standard table presets retain their actual footprint in a saved drawing',()=>{
   assert.equal(new Set(standardFurniture.map(part=>part.id)).size,standardFurniture.length)
   const sizes=[[1200,450],[1800,450],[1800,600]]

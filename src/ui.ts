@@ -59,6 +59,8 @@ const icons = {
   arc:'M4 16A13 13 0 0 1 17 3 M2 16h4M15 3h4',
   dimension:'M4 4v12m12-12v12 M4 10h12 M7 7l-3 3 3 3m6-6 3 3-3 3',
   measure:'m2 13 11-11 5 5L7 18z M6 10l2 2m1-5 2 2m1-5 2 2',
+  measureAngle:'M16 16H4L13 4 M9 16a5 5 0 0 0-2-4',
+  perpendicular:'M3 16h14M10 4v12m0-4h4v4',
 } as const
 type Icon = keyof typeof icons
 export function decorateButton(node: HTMLButtonElement, icon: Icon, showLabel=false) {

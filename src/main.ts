@@ -1,4 +1,4 @@
-import { add, alignmentGuides, angleError, arcPoint, bearing, boundsOf, distance, hit, intersection, line, place, rectangle,
+import { add, alignmentGuides, angleError, arcIntersections, arcPoint, bearing, boundsOf, closestOnSegment, distance, hit, intersection, line, place, polar, rectangle,
   rectangleCorners, scale, sub, transform, wrap,
   type Point, type Pose, type Primitive } from './geometry.ts'
 import { Surface, fit, overlap } from './canvas.ts'
@@ -20,13 +20,17 @@ const status=document.querySelector<HTMLOutputElement>('#status')!
 const trackCheckStatus=document.querySelector<HTMLOutputElement>('#track-check')!
 const coords=document.querySelector<HTMLOutputElement>('#coords')!
 const surface=new Surface(canvas,document.querySelector<HTMLCanvasElement>('#drawing-base')!)
-const tools=[['select','選択'],['point','点'],['line','線分'],['polyline','ポリライン'],['rect','長方形'],
-  ['circle','円'],['arc','円弧'],['text','文字'],['dimension','寸法線'],['measure','測定']] as const
+const drawingTools=[['select','選択'],['point','点'],['line','線分'],['polyline','ポリライン'],['rect','長方形'],
+  ['circle','円'],['arc','円弧'],['text','文字'],['dimension','寸法線']] as const
+const tools=[...drawingTools,['measure','距離測定'],['measureAngle','角度測定']] as const
 type Tool=typeof tools[number][0]
 type Workspace='rail'|'draw'
 let workspace:Workspace='rail', drawingLayer='room'
 let tool:Tool='select', history=new History(), saved=history.project, layerId='room'
 let points:Point[]=[], cursor:Point={x:0,y:0}, part:Part|undefined, portIndex=0
+let measured:Point[]=[]
+let measureRightAngle=false, measureNormal:Point|undefined
+const measuring=()=>tool==='measure'||tool==='measureAngle'
 let heldTarget:string|undefined, manualTarget:string|undefined
 let ready=false, saveQueue=Promise.resolve(), clipboard:Entity[]=[]
 type Move = { ids:Set<string>; ports:LocatedPort[]; held?:MoveSnap }
@@ -36,7 +40,7 @@ const pointers=new Map<number,Point>()
 let gesture=false
 let draftFields:ReturnType<typeof draftProperties>|undefined
 const selected=surface.selected
-const snapOptions={grid:true,end:true,mid:true,center:true,cross:true,port:true}
+const snapOptions={grid:true,end:true,mid:true,center:true,cross:true,port:true,onGeometry:true}
 let snapOn=true, ortho=false, alignParts=false, trackCheckOn=false
 const report=(message:string)=>{if(status.value!==message)status.value=message}
 const problem=(error:unknown)=>report(error instanceof Error?error.message:String(error))
@@ -83,7 +87,7 @@ function commit(next:Project) {
 }
 function cancel() {
   surface.clearQueuedPreview()
-  points=[];part=undefined;surface.preview=[];surface.mark=undefined;surface.box=undefined
+  points=[];measured=[];measureNormal=undefined;part=undefined;surface.preview=[];surface.mark=undefined;surface.box=undefined
   moving=undefined
   clearPointerDrag()
   if(pointers.size)gesture=true
@@ -131,17 +135,21 @@ function addEntity(geometry:Primitive[],pose=origin,definition?:Part,preferred?:
 }
 function snap(at:Point) {
   surface.mark=undefined
+  const measurement=measuring()
   const anchor=moving?.anchor??points.at(-1)
-  if(anchor && ortho && !part) {
+  if(anchor && ortho && !part && !measurement) {
     return Math.abs(at.x-anchor.x)>Math.abs(at.y-anchor.y)?{x:at.x,y:anchor.y}:{x:anchor.x,y:at.y}
   }
   if(!snapOn) return at
   const radius=9/surface.view.zoom
   const area={min:{x:at.x-radius,y:at.y-radius},max:{x:at.x+radius,y:at.y+radius}}
   const candidates:Point[]=[], lines:Extract<Primitive,{kind:'line'}>[]=[]
-  if(snapOptions.grid) candidates.push({x:Math.round(at.x/10)*10,y:Math.round(at.y/10)*10})
+  const projections:Point[]=[]
+  if(snapOptions.grid&&!measurement) candidates.push({x:Math.round(at.x/10)*10,y:Math.round(at.y/10)*10})
   if(snapOptions.port) candidates.push(...surface.portsNear(at,radius).map(p=>p.at))
   for(const drawing of surface.items) if(overlap(area,drawing.bounds)) for(const item of drawing.items) {
+    if(measurement&&snapOptions.onGeometry&&(item.kind==='line'||item.kind==='arc'))
+      projections.push(closestOnSegment(item,at))
     if(item.kind==='line') {
       if(snapOptions.end) candidates.push(item.a,item.b)
       if(snapOptions.mid) candidates.push(scale(add(item.a,item.b),.5))
@@ -154,11 +162,15 @@ function snap(at:Point) {
     }
     if(item.kind==='point' && snapOptions.end) candidates.push(item.at)
   }
-  let nearest=radius
   for(let i=0;i<lines.length;i++) for(let j=i+1;j<lines.length;j++){
     const p=intersection(lines[i],lines[j]);if(p)candidates.push(p)
   }
+  let nearest=radius
   for(const p of candidates) {
+    const d=distance(p,at)
+    if(d<nearest){nearest=d;surface.mark=p}
+  }
+  if(!surface.mark)for(const p of projections){
     const d=distance(p,at)
     if(d<nearest){nearest=d;surface.mark=p}
   }
@@ -220,7 +232,7 @@ function placement(at:Point) {
   return freePose(snapped)
 }
 function shape(kind:Tool,a:Point,b:Point):Primitive[] {
-  if(kind==='line'||kind==='polyline'||kind==='measure') return [line(a,b)]
+  if(kind==='line'||kind==='polyline') return [line(a,b)]
   if(kind==='rect'&&a.x!==b.x&&a.y!==b.y) return rectangle(a,b)
   if(kind==='circle' && distance(a,b)>0) return [{kind:'arc',center:a,radius:distance(a,b),start:0,sweep:360}]
   if(kind==='dimension') return [{kind:'dimension',a,b,offset:15}]
@@ -229,6 +241,79 @@ function shape(kind:Tool,a:Point,b:Point):Primitive[] {
 function draftArc(center:Point,start:Point,end:Point):Primitive[] {
   const angle=bearing(center,start),sweep=angleError(bearing(center,end)-angle),radius=distance(center,start)
   return sweep&&radius?[{kind:'arc',center,radius,start:angle,sweep}]:[]
+}
+function normalAtMeasurementStart(start:Point,pointer:Point) {
+  if(!snapOn||!surface.mark)return
+  let nearest=Infinity, normal:Point|undefined
+  const area={min:{x:start.x-positionTolerance,y:start.y-positionTolerance},
+    max:{x:start.x+positionTolerance,y:start.y+positionTolerance}}
+  for(const drawing of surface.items)if(overlap(drawing.bounds,area))for(const segment of drawing.items){
+    if(segment.kind!=='line'&&segment.kind!=='arc')continue
+    if(distance(start,closestOnSegment(segment,start))>positionTolerance)continue
+    if(segment.kind==='line'&&!distance(segment.a,segment.b))continue
+    const gap=distance(pointer,closestOnSegment(segment,pointer))
+    if(gap>=nearest)continue
+    nearest=gap
+    normal=polar(1,segment.kind==='line'?bearing(segment.a,segment.b)+90:bearing(segment.center,start))
+  }
+  return normal
+}
+function measurementPoint(at:Point):Point {
+  const start=points[0]
+  if(tool!=='measure'||!start||!(measureRightAngle||ortho))return snap(at)
+  const offset=sub(at,start)
+  const direction=(measureRightAngle?measureNormal:undefined)??
+    (Math.abs(offset.x)>=Math.abs(offset.y)?{x:1,y:0}:{x:0,y:1})
+  const projected=add(start,scale(direction,offset.x*direction.x+offset.y*direction.y))
+  surface.mark=undefined
+  if(!snapOn)return projected
+  const radius=9/surface.view.zoom
+  const area={min:{x:projected.x-radius,y:projected.y-radius},max:{x:projected.x+radius,y:projected.y+radius}}
+  const reach=scale(direction,radius), probe=line(sub(projected,reach),add(projected,reach))
+  let nearest=radius
+  const consider=(point:Point)=>{
+    const gap=distance(point,projected)
+    if(gap<nearest){nearest=gap;surface.mark=point}
+  }
+  const considerOnProbe=(point:Point)=>{
+    if(distance(point,closestOnSegment(probe,point))<=positionTolerance)consider(point)
+  }
+  if(snapOptions.port)for(const port of surface.portsNear(projected,radius))considerOnProbe(port.at)
+  for(const drawing of surface.items)if(overlap(drawing.bounds,area))for(const segment of drawing.items){
+    if(segment.kind==='point'&&snapOptions.end)considerOnProbe(segment.at)
+    if(segment.kind==='line'&&snapOptions.onGeometry){
+      const point=intersection(probe,segment)
+      if(point)consider(point)
+      else if(distance(projected,closestOnSegment(segment,projected))<=positionTolerance)consider(projected)
+    } else if(segment.kind==='arc'&&snapOptions.onGeometry)arcIntersections(probe,segment).forEach(consider)
+  }
+  return surface.mark??projected
+}
+function measurementPreview(at:Point) {
+  const pointer=measurementPoint(at)
+  const sample=measured.length?measured:points.length?[...points,pointer]:[]
+  const [a,b,c]=sample
+  const geometry:Primitive[]=sample.map(at=>({kind:'point',at}))
+  if(a&&b)geometry.push(line(a,b))
+  if(c){
+    geometry.push(line(b,c))
+    const start=bearing(b,a), sweep=angleError(bearing(b,c)-start)
+    const radius=Math.min(distance(b,a)*.65,distance(b,c)*.65,34/surface.view.zoom)
+    if(radius&&sweep)geometry.push({kind:'arc',center:b,radius,start,sweep})
+    if(radius)report(`角度 ${Math.abs(sweep).toFixed(3)}°`)
+  } else if(a&&b&&tool==='measure'){
+    const length=distance(a,b)
+    if(length||measured.length){
+      const angle=length?`${bearing(a,b).toFixed(3)}°`:'—'
+      report(`距離 ${length.toFixed(3)} mm · ΔX ${(b.x-a.x).toFixed(3)} mm · ΔY ${(b.y-a.y).toFixed(3)} mm · 水平から ${angle}`)
+    }
+  }
+  surface.preview=geometry
+}
+function finishMeasurement(sample:Point[]) {
+  if(tool==='measureAngle'&&(!distance(sample[0],sample[1])||!distance(sample[1],sample[2])))
+    throw new Error('角の頂点と異なる位置を指定してください')
+  measured=sample;points=[];preview(cursor)
 }
 function preview(at:Point) {
   surface.clearQueuedPreview()
@@ -243,6 +328,7 @@ function preview(at:Point) {
     const pose=movePose(moving,moving.anchor,at,true)
     surface.preview=moving.geometry.map(p=>place(p,pose))
   }
+  else if(measuring())measurementPreview(at)
   else if(workspace==='draw'&&tool==='arc'){
     const p=snap(at),[center,start]=points
     surface.preview=start?draftArc(center,start,p):center?[line(center,p)]:[]
@@ -370,6 +456,21 @@ function accept(at:Point,extend=false) {
   }
   if(moving){acceptMove(at);return}
   if(tool==='select'){selectAt(at,extend);return}
+  if(measuring()){
+    const p=measurementPoint(at)
+    measured=[]
+    if(tool==='measureAngle'&&points.length&&!distance(points.at(-1)!,p)){
+      report('直前の点と異なる位置を指定してください');return
+    }
+    if(tool==='measure'&&!points.length)measureNormal=normalAtMeasurementStart(p,at)
+    points.push(p)
+    if(points.length===(tool==='measureAngle'?3:2))finishMeasurement(points)
+    else {
+      report(tool==='measure'?'測定の終点を指定':points.length===1?'角の頂点を指定':'角度の終点を指定')
+      preview(at)
+    }
+    return
+  }
   const p=snap(at)
   if(tool==='point')finishDrawing([{kind:'point',at:p}])
   else if(workspace==='rail'&&(tool==='text'||tool==='arc'))numericDrawing(p)
@@ -394,12 +495,9 @@ function accept(at:Point,extend=false) {
   else if(!points.length) {points=[p];draftFields?.setAnchor(p);report('次の点を指定');return}
   else {
     const a=points[0]
-    if(tool==='measure') report(`距離 ${distance(a,p).toFixed(3)} mm · 水平 ${(p.x-a.x).toFixed(3)} · 垂直 ${(p.y-a.y).toFixed(3)} · 角度 ${bearing(a,p).toFixed(3)}°`)
-    else {
-      const items=shape(tool,a,p)
-      if(!items.length){report('始点と異なる位置を指定してください');return}
-      finishDrawing(items)
-    }
+    const items=shape(tool,a,p)
+    if(!items.length){report('始点と異なる位置を指定してください');return}
+    finishDrawing(items)
     points=[]
   }
   preview(at)
@@ -410,6 +508,7 @@ function numericDrawing(at=cursor) {
   const pose=freePose(!part&&points.length?points[0]:at)
   const x=input('number',pose.x),y=input('number',pose.y), x2=input('number',100),y2=input('number',0)
   const relative=input('checkbox','');relative.checked=true
+  const third=kind==='measureAngle'?[input('number',100),input('number',100)] as const:undefined
   const arcStart=kind==='arc'&&points.length>1?points[1]:undefined
   const angle=input('number',arcStart?bearing(pose,arcStart):pose.angle)
   const radius=input('number',arcStart?distance(pose,arcStart):100),sweep=input('number',90)
@@ -419,8 +518,10 @@ function numericDrawing(at=cursor) {
   if(rectangleDimensions){
     x2.value='1200';y2.value='600'
     fields.push(field('幅 (mm)',x2),field('奥行 (mm)',y2))
-  } else if(['line','rect','polyline','dimension','measure'].includes(kind))
+  } else if(['line','rect','polyline','dimension','measure','measureAngle'].includes(kind)){
     fields.push(field('第2点 X / ΔX (mm)',x2),field('第2点 Y / ΔY (mm)',y2),field('相対座標',relative))
+    if(third)fields.push(field('第3点 X / ΔX (mm)',third[0]),field('第3点 Y / ΔY (mm)',third[1]))
+  }
   if(kind==='circle'||kind==='arc')fields.push(field('半径 (mm)',radius))
   if(kind==='arc')fields.push(field('中心角 (°)',sweep))
   if(kind==='arc'||kind==='placement')fields.push(field('角度 (°)',angle))
@@ -441,7 +542,11 @@ function numericDrawing(at=cursor) {
       let b={x:numeric(x2),y:numeric(y2)}
       if(rectangleDimensions&&(b.x<=0||b.y<=0))throw new Error('幅と奥行には正の寸法を入力してください')
       if(relative.checked)b=add(a,b)
-      if(kind==='measure'){report(`距離 ${distance(a,b).toFixed(3)} mm · 角度 ${bearing(a,b).toFixed(3)}°`);return}
+      if(kind==='measure'){finishMeasurement([a,b]);return}
+      if(third){
+        const c={x:numeric(third[0]),y:numeric(third[1])}
+        finishMeasurement([a,b,relative.checked?add(a,c):c]);return
+      }
       items=kind==='dimension'?[{kind:'dimension',a,b,offset:numeric(offset)}]:shape(kind,a,b)
     }
     if(!items.length)throw new Error('有効な図形の寸法を入力してください')
@@ -691,15 +796,16 @@ const toolSelect=choices(tools,tool)
 toolSelect.setAttribute('aria-label','作図ツール')
 function chooseTool(next:Tool) {
   cancel();tool=next;toolSelect.value=next
-  if(next==='text'){
+  if(next==='measure'||next==='measureAngle')report(next==='measure'?'距離を測る最初の点を指定':'角度を測る最初の点を指定')
+  else if(next==='text'){
     const notes=project().layers.find(layer=>layer.id==='notes'&&layer.visible&&!layer.locked)
     if(notes)layerId=notes.id
     report('文字を置く位置をクリックするか、数値入力を選択してください')
   } else if(workspace==='draw'){
-    const instructions:Record<Tool,string>={select:'図形を選択。Shiftで複数選択',point:'点の位置を指定',line:'線分の始点を指定',
+    const instructions:Record<typeof drawingTools[number][0],string>={select:'図形を選択。Shiftで複数選択',point:'点の位置を指定',line:'線分の始点を指定',
       polyline:'頂点を順に指定し、最後に「確定」',rect:'最初の角を指定するか「数値入力」',
       circle:'円の中心を指定するか「数値入力」',arc:'円弧の中心を指定するか「数値入力」',text:'文字を置く位置を指定',
-      dimension:'寸法の始点を指定',measure:'測定の始点を指定'}
+      dimension:'寸法の始点を指定'}
     report(instructions[next])
   } else report(tools.find(t=>t[0]===tool)![1])
   updateWorkspaceControls()
@@ -712,12 +818,16 @@ function toggle(text:string,action:(enabled:boolean)=>void,enabled=false) {
   node.setAttribute('aria-pressed',String(enabled));return node
 }
 function snapDialog() {
-  const names={grid:'グリッド (10 mm)',end:'端点',mid:'中点',center:'中心',cross:'線分交点',port:'レール端点'}
+  const names={grid:'グリッド (10 mm)',end:'端点',mid:'中点',center:'中心',cross:'線分交点',port:'レール端点',
+    onGeometry:'線分・円弧上の点（測定）'}
   const inputs=Object.entries(names).map(([key,name])=>{
     const k=key as keyof typeof snapOptions, node=input('checkbox','');node.checked=snapOptions[k]
     return {k,node,label:field(name,node)}
   })
-  dialog('スナップ設定',inputs.map(i=>i.label),()=>{for(const i of inputs)snapOptions[i.k]=i.node.checked})
+  dialog('スナップ設定',inputs.map(i=>i.label),()=>{
+    for(const i of inputs)snapOptions[i.k]=i.node.checked
+    preview(cursor)
+  })
 }
 function safely(action:()=>unknown) { try { Promise.resolve(action()).catch(problem) } catch(error){problem(error)} }
 const library=new PartLibrary(libraryPanel,choosePart,selection,report)
@@ -783,10 +893,13 @@ const drawModeButton=button('作図',()=>changeWorkspace('draw'))
 const railTools=toolbarGroup('作図・配置',toolSelect,decorateButton(button('文字',()=>chooseTool('text')),'text'),
   decorateButton(button('数値入力',()=>numericDrawing()),'coordinates'),reverseButton,
   decorateButton(button('確定',confirmAction),'check'),decorateButton(button('中止',cancel),'cancel'))
-const toolIcons=['select','point','line','polyline','rectangle','circle','arc','text','dimension','measure'] as const
-const drawingButtons=tools.map(([id,label],index)=>({id,
+const toolIcons=['select','point','line','polyline','rectangle','circle','arc','text','dimension'] as const
+const drawingButtons=drawingTools.map(([id,label],index)=>({id,
   button:decorateButton(button(label,()=>chooseTool(id)),toolIcons[index])}))
 const drawTools=toolbarGroup('図形',...drawingButtons.map(item=>item.button))
+const measureDistance=decorateButton(button('距離測定',()=>chooseTool('measure')),'measure')
+const measureAngle=decorateButton(button('角度測定',()=>chooseTool('measureAngle')),'measureAngle')
+const perpendicular=decorateButton(toggle('直角補助',enabled=>{measureRightAngle=enabled;preview(cursor)}),'perpendicular')
 const moveButton=decorateButton(button('基準点から移動',startMove),'move')
 const drawNumeric=decorateButton(button('数値入力',()=>moving?transformSelection():numericDrawing()),'coordinates')
 const drawActions=toolbarGroup('作図操作',drawNumeric,
@@ -796,8 +909,11 @@ function updateWorkspaceControls() {
   const drawing=workspace==='draw'
   railModeButton.setAttribute('aria-pressed',String(!drawing));drawModeButton.setAttribute('aria-pressed',String(drawing))
   railTools.hidden=drawing;drawTools.hidden=!drawing;drawActions.hidden=!drawing
-  drawNumeric.hidden=!part&&!moving&&tool!=='measure'&&tool!=='polyline'
+  drawNumeric.hidden=!part&&!moving&&!measuring()&&tool!=='polyline'
   for(const item of drawingButtons)item.button.setAttribute('aria-pressed',String(!part&&!moving&&item.id===tool))
+  measureDistance.setAttribute('aria-pressed',String(tool==='measure'))
+  measureAngle.setAttribute('aria-pressed',String(tool==='measureAngle'))
+  perpendicular.hidden=tool!=='measure'
   moveButton.setAttribute('aria-pressed',String(!!moving))
 }
 updateWorkspaceControls()
@@ -813,6 +929,7 @@ toolbar.append(
     decorateButton(button('部品表',()=>partsDialog(project())),'parts',true)),
   toolbarGroup('履歴',decorateButton(button('元に戻す',undo),'undo'),decorateButton(button('やり直す',redo),'redo')),
   railTools,drawTools,drawActions,
+  toolbarGroup('測定',measureDistance,measureAngle,perpendicular),
   toolbarGroup('表示',decorateButton(button('全体表示',()=>zoomFit()),'fit'),
     decorateButton(button('選択表示',()=>zoomFit(true)),'fitSelection'),
     decorateButton(toggle('グリッド',value=>{surface.grid=value;surface.request()},true),'grid'),
@@ -821,7 +938,7 @@ toolbar.append(
   toolbarGroup('スナップ・補助',decorateButton(toggle('スナップ',value=>{snapOn=value;preview(cursor)},true),'snap'),
     decorateButton(button('スナップ設定',snapDialog),'options'),
     decorateButton(toggle('整列ガイド',value=>{alignParts=value;preview(cursor);if(!part)report(value?'整列ガイド有効。部品の配置時に表示します':'整列ガイド無効')}),'align'),
-    decorateButton(toggle('直交',value=>{ortho=value}),'orthogonal')))
+    decorateButton(toggle('直交',value=>{ortho=value;preview(cursor)}),'orthogonal')))
 
 let start:Point|undefined, last:Point|undefined, pan=false
 function clearPointerDrag() {
