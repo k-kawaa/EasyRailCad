@@ -8,6 +8,7 @@ import { parseLibrary, parsePart, parseProject } from '../src/validation.ts'
 import { csv, exportItems, inBounds, limits, orientedPaper, paperBounds, partCounts, plan, pointsPerMm, segments, svg } from '../src/export.ts'
 import { pdf } from '../src/pdf.ts'
 import { railTemplate } from '../src/rail-editor.ts'
+import { standardFurniture } from '../src/standard-furniture.ts'
 import { closedShapeArea, entityDraft } from '../src/draft-properties.ts'
 
 const readRails = name => JSON.parse(readFileSync(new URL('../data/rails/'+name+'.json',import.meta.url),'utf8'))
@@ -16,6 +17,22 @@ const fixtures = readRails('test').map(part=>parsePart(part))
 const find = model => tomix.find(part=>part.model===model)
 const entity = (id,part,pose=origin) => ({id,part,pose,layer:'rail',geometry:[]})
 const near = (actual,expected,tolerance=1e-6) => assert.ok(Math.abs(actual-expected)<tolerance,`${actual} ≈ ${expected}`)
+test('standard table presets retain their actual footprint in a saved drawing',()=>{
+  assert.equal(new Set(standardFurniture.map(part=>part.id)).size,standardFurniture.length)
+  const sizes=[[1200,450],[1800,450],[1800,600]]
+  assert.equal(standardFurniture.length,sizes.length)
+  for(const [index,part] of standardFurniture.entries()){
+    const [width,depth]=sizes[index]
+    assert.equal(part.category,'家具')
+    assert.equal(part.rail,undefined)
+    assert.deepEqual(rectangleCorners(part.geometry),[{x:0,y:0},{x:width,y:depth}])
+    const table={...entity('table',part,{x:20,y:30,angle:90}),layer:'furniture'}
+    const restored=parseProject(JSON.parse(JSON.stringify({...emptyProject(),entities:[table]})))
+    assert.deepEqual(restored.entities[0].part,part)
+    assert.deepEqual(locatedPorts(restored.entities[0]),[])
+    assert.equal(exportItems(restored).length,4)
+  }
+})
 test('custom rail forms derive compatible ports and routes for both curve directions',()=>{
   for(const kind of ['line','arc','turnout']) for(const sweep of [45,-45]){
     const generated=railTemplate(kind,120,280,sweep,9,'user-rail')

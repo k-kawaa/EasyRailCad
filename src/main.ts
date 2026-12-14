@@ -95,7 +95,7 @@ function cancel() {
   reverseButton.disabled=true
   tool='select';toolSelect.value=tool;updateWorkspaceControls();surface.request();report('選択')
 }
-function choosePart(value:Part) {
+function choosePart(value:Part,preferredLayer?:string) {
   cancel();setWorkspace(value.rail?'rail':'draw');part=value;portIndex=0
   reverseButton.disabled=!value.rail
   surface.previewGauge=value.rail?.gauge
@@ -104,6 +104,7 @@ function choosePart(value:Part) {
     libraryToggle.setAttribute('aria-pressed','false')
   }
   if(value.rail && project().layers.some(l=>l.id==='rail')) layerId='rail'
+  if(preferredLayer&&project().layers.some(l=>l.id===preferredLayer&&l.visible&&!l.locked))layerId=preferredLayer
   updateWorkspaceControls()
   report(`${value.name} を配置。Enterで確定、Escで中止`)
   renderProperties();preview(cursor)

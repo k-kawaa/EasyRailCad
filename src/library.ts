@@ -5,13 +5,15 @@ import { parseLibrary, parsePart } from './validation.ts'
 import { jsonDownload, read, selectJson, write } from './storage.ts'
 import { button, choices, decorateButton, dialog, element, field, input, numeric } from './ui.ts'
 import { openRailEditor } from './rail-editor.ts'
+import { standardFurniture } from './standard-furniture.ts'
 import testData from '../data/rails/test.json' with { type: 'json' }
 import tomixData from '../data/rails/tomix.json' with { type: 'json' }
 
-const standard=[...tomixData,...testData].map(value=>parsePart(value))
+const standardRails=[...tomixData,...testData].map(value=>parsePart(value))
+const standard=[...standardRails,...standardFurniture]
 const isTest=(part:Part)=>part.rail?.source.state==='test'
 const tomixStandard=standard.find(part=>part.manufacturer==='TOMIX')?.rail?.ports[0]?.standard
-const sources=[['standard','メーカー標準','rail'],['mine','マイライブラリ','library'],
+const sources=[['standard','標準部品','rail'],['mine','マイライブラリ','library'],
   ['favorites','お気に入り','star'],['test','試験用','test']] as const
 type Source=typeof sources[number][0]
 const categoryOrder=['直線','曲線','分岐','交差','複線']
@@ -32,7 +34,7 @@ export class PartLibrary {
   private thumbnails=new WeakMap<Part,HTMLCanvasElement>()
   private selected?:string
   private pending=false
-  constructor(private panel:HTMLElement,private placePart:(part:Part)=>void,
+  constructor(private panel:HTMLElement,private placePart:(part:Part,preferredLayer?:string)=>void,
     private selection:()=>Entity[],private report:(message:string)=>void) {
     this.search.placeholder='型番・名称で検索'
     this.search.setAttribute('aria-label','部品検索')
@@ -83,7 +85,7 @@ export class PartLibrary {
     },'次へ')
   }
   private activate(part:Part) {
-    this.placePart(part)
+    this.placePart(part,standardFurniture.includes(part)?'furniture':undefined)
     this.selected=this.source+':'+part.id
     Array.from(this.list.querySelectorAll<HTMLButtonElement>('.part'))
       .find(button=>button.dataset.part===this.selected)?.classList.add('is-selected')
@@ -240,12 +242,17 @@ export class PartLibrary {
           controls.append(action(favorite?'お気に入り解除':'お気に入りに追加',()=>{
             const favorites=favorite?this.data.favorites.filter(id=>id!==part.id):[...this.data.favorites,part.id]
             void this.update({...this.data,favorites}).catch(error=>this.fail(error))
-          }),action('自作に複製',()=>this.railDialog({...part,id:uid(),revision:0})))
+          }),action('自作に複製',()=>{
+            const copy={...part,id:uid(),revision:0}
+            if(part.rail)this.railDialog(copy)
+            else this.edit(copy)
+          }))
         }
     const source=part.rail?.source
     const details=element('p',[part.manufacturer,part.model,part.category,part.rail?`軌間 ${part.rail.gauge} mm`:''].filter(Boolean).join(' · '))
     const evidence=source?.evidence?[element('p',`${source.file} p.${source.page} · ${source.evidence}`)]:[]
-    panel=dialog(part.name,[details,...evidence,controls],()=>this.activate(part),'配置')
+    const description=!part.rail&&part.description?[element('p',part.description)]:[]
+    panel=dialog(part.name,[details,...description,...evidence,controls],()=>this.activate(part),'配置')
   }
   private async save(part:Part) {
     const value=parsePart(part,true)
@@ -269,7 +276,8 @@ export class PartLibrary {
     const x=input('number',bounds?.min.x??0), y=input('number',bounds?.min.y??0)
     const fields=[field('名前',name),field('カテゴリ',category),field('型番',model),field('説明',description)]
     if(!existing)fields.push(field('基準点 X (mm)',x),field('基準点 Y (mm)',y))
-    dialog(existing?'マイライブラリ · 一般部品を編集':'マイライブラリ · 選択した図形を登録',fields,async()=>{
+    const title=existing?.revision===0?'標準部品を複製':existing?'一般部品を編集':'選択した図形を登録'
+    dialog(`マイライブラリ · ${title}`,fields,async()=>{
       await this.save({id:existing?.id??uid(),revision:(existing?.revision??0)+1,
         name:name.value.trim(),category:category.value,manufacturer:'',model:model.value,description:description.value,
         geometry:existing?.geometry??selected.flatMap(primitives).map(p=>place(p,{...origin,x:-numeric(x),y:-numeric(y)}))})
