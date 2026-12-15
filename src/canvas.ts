@@ -1,28 +1,28 @@
-import { View, add, arcPoint, bearing, boundsOf, dimensionParts, distance, polar, radians, scale, sub, transform,
+import { View, add, arcPoint, bearing, boundsOf, dimensionParts, distance, polar, radians, scale, sub, trackStrokeBounds, transform,
   type Arc, type Bounds, type Line, type Point, type Pose, type Primitive } from './geometry.ts'
 import { primitives, locatedPorts, type Entity, type Layer, type Project } from './model.ts'
 import { checkTrack, endpointKey, jointLines, PortIndex } from './rails.ts'
 type Track = Line | Arc
-type TrackDrawing = { center: Track[]; rails: Track[]; gauge: number }
+type TrackDrawing = { center: Track[]; rails: Track[]; gauge: number; width: number }
 export type Drawing = { entity: Entity; layer: Layer; items: Primitive[]; bounds: Bounds; track?: TrackDrawing }
 type DragPreview = { ids:Set<string>; items:Drawing[]; joints:Line[]; pose:Pose }
 
 // Display only. Actual ballast dimensions depend on the product.
-export const ballastWidth = (gauge: number) => gauge * 1.85
+const schematicTrackWidth = (gauge: number) => gauge * 1.85
 
 export function drawings(project: Project): Drawing[] {
   const layers=new Map(project.layers.map(layer=>[layer.id,layer]))
   return project.entities.flatMap(entity=>{
     const layer=layers.get(entity.layer)
     if (!layer?.visible) return []
-    const items=primitives(entity), gauge=entity.part?.rail?.gauge
-    const track=gauge?trackDrawing(items,gauge):undefined
+    const items=primitives(entity), rail=entity.part?.rail
+    const track=rail?trackDrawing(items,rail.gauge,rail.envelope?.width):undefined
     const bounds=track?trackBounds(track):boundsOf(items)
     return bounds ? [{entity,layer,items,bounds,track}] : []
   })
 }
 export const overlap=(a:Bounds,b:Bounds)=>a.min.x<=b.max.x && b.min.x<=a.max.x && a.min.y<=b.max.y && b.min.y<=a.max.y
-export function trackDrawing(items: Primitive[], gauge: number): TrackDrawing {
+export function trackDrawing(items: Primitive[], gauge: number, width=schematicTrackWidth(gauge)): TrackDrawing {
   const center=items.filter((item): item is Track=>item.kind==='line'||item.kind==='arc')
   const rails=center.flatMap<Track>(item=>{
     if(item.kind==='line'){
@@ -36,13 +36,13 @@ export function trackDrawing(items: Primitive[], gauge: number): TrackDrawing {
       return [-gauge/2,gauge/2].map(offset=>({...item,radius:item.radius+offset}))
     return [item]
   })
-  return {center,rails,gauge}
+  return {center,rails,gauge,width}
 }
 export function trackBounds(track: TrackDrawing): Bounds | undefined {
-  const bounds=boundsOf(track.center)
-  if(!bounds)return
-  const half=ballastWidth(track.gauge)/2
-  return {min:{x:bounds.min.x-half,y:bounds.min.y-half},max:{x:bounds.max.x+half,y:bounds.max.y+half}}
+  return boundsOf(track.center.flatMap(segment=>{
+    const {min,max}=trackStrokeBounds(segment,track.width)
+    return [{kind:'point',at:min},{kind:'point',at:max}]
+  }))
 }
 function trace(path: CanvasPath, view: View, item: Track) {
   if(item.kind==='line') {
@@ -74,9 +74,10 @@ const selectedTrack: TrackStyle = {outline:'#ffe086',fill:'#64604d',rail:'#fff0c
 const previewTrack: TrackStyle = {outline:'#78d7ff',fill:'#284f64',rail:'#c9f1ff'}
 function paintBallast(ctx: CanvasRenderingContext2D,view: View,track: TrackDrawing,
   edge: boolean,style: TrackStyle,thumbnail: boolean) {
-  const width=ballastWidth(track.gauge)*view.zoom
+  const width=track.width*view.zoom
   if(!thumbnail && width<3)return
-  strokeTrack(ctx,view,track.center,Math.max(4,width)+(edge?1.6:0),edge?style.outline:style.fill)
+  const outer=Math.max(4,width)
+  strokeTrack(ctx,view,track.center,edge?outer:outer-1.6,edge?style.outline:style.fill)
 }
 function paintSteel(ctx: CanvasRenderingContext2D,view: View,track: TrackDrawing,style: TrackStyle) {
   const detailed=track.gauge*view.zoom>=2.4
@@ -154,7 +155,7 @@ export class Surface {
   occupied=new Set<string>()
   selected=new Set<string>()
   preview: Primitive[]=[]
-  previewGauge?: number
+  previewRail?: { gauge:number; envelope?:{width:number} }
   guides: Line[]=[]
   mark?: Point
   connectionCandidates: Point[]=[]
@@ -352,7 +353,7 @@ export class Surface {
       ctx.restore()
     }
     ctx.lineWidth=1
-    if(this.previewGauge) paintTrack(ctx,view,trackDrawing(this.preview,this.previewGauge),previewTrack)
+    if(this.previewRail) paintTrack(ctx,view,trackDrawing(this.preview,this.previewRail.gauge,this.previewRail.envelope?.width),previewTrack)
     else {
       ctx.setLineDash([5,3]);paint(ctx,view,this.preview,'#78d7ff');ctx.setLineDash([])
     }

@@ -94,10 +94,24 @@ export function parsePart(value: unknown, userOnly=false): Part {
   })
   requireValue(usedPorts.size===ports.length && usedSegments.size===part.geometry.length,'未使用の端点または図形')
   part.rail={gauge,ports,paths,source:{state}}
+  if(r.envelope!==undefined){
+    const envelope=object(r.envelope,'外形'), width=number(envelope.width,'外形幅')
+    requireValue(width>=gauge,'外形幅')
+    part.rail.envelope={width,source:string(envelope.source,'外形の根拠',true)}
+  }
   if (state==='verified') {
-    const page=number(source.page,'資料ページ')
-    requireValue(Number.isInteger(page) && page>0,'資料ページ')
-    part.rail.source={state,page,file:string(source.file,'資料名',true),evidence:string(source.evidence,'寸法の根拠',true)}
+    const evidence=string(source.evidence,'寸法の根拠',true)
+    const url=source.url===undefined?undefined:string(source.url,'公式資料URL',true)
+    if(url)requireValue(/^https:\/\//i.test(url),'公式資料URL')
+    if(source.file!==undefined||source.page!==undefined){
+      const page=number(source.page,'資料ページ')
+      requireValue(Number.isInteger(page) && page>0,'資料ページ')
+      part.rail.source={state,page,file:string(source.file,'資料名',true),evidence}
+    } else {
+      requireValue(url,'公式資料URL')
+      part.rail.source={state,evidence}
+    }
+    if(url)part.rail.source.url=url
   }
   return part
 }

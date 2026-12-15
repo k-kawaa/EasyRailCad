@@ -8,8 +8,9 @@ import { aligned, checkTrack, connectedPartIds, connectPlacement, mate, portKey,
 import { parseLibrary, parsePart, parseProject } from '../src/validation.ts'
 import { csv, exportItems, inBounds, limits, orientedPaper, paperBounds, partCounts, plan, pointsPerMm, segments, svg } from '../src/export.ts'
 import { pdf } from '../src/pdf.ts'
+import { drawings } from '../src/canvas.ts'
 import { railTemplate } from '../src/rail-editor.ts'
-import { standardFurniture } from '../src/standard-furniture.ts'
+import { standardBoards, standardFurniture } from '../src/standard-furniture.ts'
 import { closedShapeArea, entityDraft } from '../src/draft-properties.ts'
 
 const readRails = name => JSON.parse(readFileSync(new URL('../data/rails/'+name+'.json',import.meta.url),'utf8'))
@@ -31,13 +32,14 @@ test('measurement snap projects to line and arc interiors and clamps to their en
   assert.deepEqual(arcIntersections(line({x:15,y:-9},{x:15,y:1}),arc),[])
   assert.deepEqual(arcIntersections(line({x:23,y:-9},{x:23,y:1}),arc),[{x:23,y:-4}])
 })
-test('standard table presets retain their actual footprint in a saved drawing',()=>{
-  assert.equal(new Set(standardFurniture.map(part=>part.id)).size,standardFurniture.length)
-  const sizes=[[1200,450],[1800,450],[1800,600]]
-  assert.equal(standardFurniture.length,sizes.length)
-  for(const [index,part] of standardFurniture.entries()){
+test('standard boards and tables retain their actual footprint in saved drawings',()=>{
+  const presets=[...standardBoards,...standardFurniture]
+  const sizes=[[600,900],[600,300],[1200,450],[1800,450],[1800,600]]
+  assert.equal(new Set(presets.map(part=>part.id)).size,presets.length)
+  assert.equal(presets.length,sizes.length)
+  for(const [index,part] of presets.entries()){
     const [width,depth]=sizes[index]
-    assert.equal(part.category,'家具')
+    assert.equal(part.category,'レイアウトボード・机')
     assert.equal(part.rail,undefined)
     assert.deepEqual(rectangleCorners(part.geometry),[{x:0,y:0},{x:width,y:depth}])
     const table={...entity('table',part,{x:20,y:30,angle:90}),layer:'furniture'}
@@ -46,6 +48,9 @@ test('standard table presets retain their actual footprint in a saved drawing',(
     assert.deepEqual(locatedPorts(restored.entities[0]),[])
     assert.equal(exportItems(restored).length,4)
   }
+  const legacy={...standardFurniture[0],category:'家具',revision:1}
+  const project=parseProject({...emptyProject(),entities:[entity('old table',legacy)]})
+  assert.deepEqual(project.entities[0].part,legacy)
 })
 test('custom rail forms derive compatible ports and routes for both curve directions',()=>{
   for(const kind of ['line','arc','turnout']) for(const sweep of [45,-45]){
@@ -98,9 +103,11 @@ test('TOMIX dimensions and routes have source evidence and consistent ports',()=
   assert.equal(tomix.length, new Set(tomix.map(p=>p.model)).size)
   for(const part of tomix){
     assert.equal(part.manufacturer,'TOMIX')
-    assert.equal(part.rail.source.file,'tomixrail_standard.pdf')
     assert.equal(part.rail.source.state,'verified')
-    assert.ok([1,2].includes(part.rail.source.page))
+    if(part.rail.source.file){
+      assert.equal(part.rail.source.file,'tomixrail_standard.pdf')
+      assert.ok([1,2].includes(part.rail.source.page))
+    } else assert.match(part.rail.source.url,/^https:\/\/www\.tomytec\.co\.jp\//)
     assert.equal(part.rail.gauge,9)
   }
   near(distance(...find('S140(F)').rail.ports.map(p=>p.at)),140)
@@ -108,6 +115,50 @@ test('TOMIX dimensions and routes have source evidence and consistent ports',()=
   near(find('N-PR280-30(F)').rail.ports[2].angle,330)
   near(find('N-PL280-30(F)').rail.ports[2].angle,30)
   assert.deepEqual(find('X37-90(F)').rail.paths.map(p=>[p.from,p.to]),[['A','B'],['C','D']])
+})
+test('verified track widths survive project snapshots and match vector output',()=>{
+  for(const [model,width] of [['S140(F)',18.5],['S140-WP(F)',37],['C280-45-WP(F)',37],['CR391-22.5-WP(F)',37]]){
+    const part=find(model)
+    assert.equal(part.rail.gauge,9)
+    assert.equal(part.rail.envelope.width,width)
+    assert.match(part.rail.envelope.source,/^https:\/\/www\.tomytec\.co\.jp\//)
+    const project=parseProject(JSON.parse(JSON.stringify({...emptyProject(),entities:[entity('rail',part)]})))
+    assert.equal(drawings(project)[0].track.width,width)
+    const items=exportItems(project,undefined,true,false)
+    assert.equal(items[0].width,width)
+    const bounds=limits(items)
+    assert.ok(svg(items,bounds).includes(`stroke-width="${width}"`))
+    const document=pdf(items,orientedPaper(bounds,210,297,10,1,'auto'))
+    near(Number(document.match(/([\d.]+) w/)[1]),width*pointsPerMm)
+    if(model.startsWith('S140')){
+      near(bounds.max.y-bounds.min.y,width)
+      near(bounds.max.x-bounds.min.x,140)
+    }
+  }
+  const part=find('S140-WP(F)')
+  const legacy={...part,revision:1,rail:{...part.rail,envelope:undefined}}
+  const project=parseProject({...emptyProject(),entities:[entity('legacy',legacy)]})
+  assert.equal(project.entities[0].part.rail.envelope,undefined)
+  assert.throws(()=>parsePart({...part,rail:{...part.rail,envelope:{width:8,source:'source'}}}),/外形幅/)
+})
+test('additional TOMIX curves, turnout and crossings preserve separate routes and published dimensions',()=>{
+  for(const [model,radius,sweep] of [['C541-7.5-PC(F)',541,7.5],['C140-30-WT-S(F)',140,30],
+    ['C177-60-WT(F)',177,60],['C605-10-WP A(F)',605,10]]){
+    near(find(model).geometry[0].radius,radius)
+    near(find(model).geometry[0].sweep,sweep)
+  }
+  for(const [model,length] of [['S18.5-PC(F)',18.5],['S33-PC(F)',33],['S280-WP(F)（ポイント分岐用）',280]]){
+    near(distance(...find(model).rail.ports.map(port=>port.at)),length)
+  }
+  const turnout=find('N-PY280-15(F)')
+  assert.deepEqual(turnout.rail.paths.map(({from,to})=>[from,to]),[['A','B'],['A','C']])
+  assert.deepEqual(turnout.rail.ports.map(port=>port.angle),[180,15,345])
+  for(const [model,length,diagonal] of [['X72.5-30(F)',72.5,72.5],['XR140-15(F)',140,145],['X37-90-WT(F)',37,37]]){
+    const part=find(model)
+    assert.deepEqual(part.rail.paths.map(({from,to})=>[from,to]),[['A','B'],['C','D']])
+    near(distance(part.geometry[0].a,part.geometry[0].b),length)
+    near(distance(part.geometry[1].a,part.geometry[1].b),diagonal)
+  }
 })
 test('analytic mating closes an eight-piece circle and rejects cross-standard coupling',()=>{
   const part=find('C280-45(F)'), first=entity('start',part), start=locatedPorts(first)[0]
@@ -328,7 +379,7 @@ test('print geometry retains the rail footprint, two running rails, furniture an
   const project={...emptyProject(),entities:[desk,track]}
   const items=exportItems(project)
   const [outline,bed]=items
-  near(outline.width,9*1.85)
+  near(outline.width,18.5)
   assert.ok(bed.width<outline.width)
   const rails=items.filter(({shape})=>shape.kind==='line'&&
     Math.abs(shape.a.x)<1e-6&&Math.abs(shape.b.x-140)<1e-6&&Math.abs(shape.a.y)>4)
@@ -339,7 +390,7 @@ test('print geometry retains the rail footprint, two running rails, furniture an
   const crop={min:{x:10,y:7},max:{x:30,y:9}}
   assert.ok(inBounds(items,crop).includes(outline))
   const bounds=limits(items)
-  assert.match(svg(items,bounds),/stroke-width="16\.65[\d]*"/)
+  assert.match(svg(items,bounds),/stroke-width="18\.5"/)
   assert.match(svg(items,bounds),/>S140\(F\)<\/text>/)
   const document=pdf(items,orientedPaper(bounds,210,297,10,1,'auto'))
   assert.match(document,/<53313430284629> Tj/)

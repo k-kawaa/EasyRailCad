@@ -92,7 +92,7 @@ function cancel() {
   clearPointerDrag()
   if(pointers.size)gesture=true
   library.clearSelection()
-  surface.previewGauge=undefined
+  surface.previewRail=undefined
   surface.guides=[]
   surface.connectionCandidates=[]
   heldTarget=undefined;manualTarget=undefined
@@ -102,7 +102,7 @@ function cancel() {
 function choosePart(value:Part,preferredLayer?:string) {
   cancel();setWorkspace(value.rail?'rail':'draw');part=value;portIndex=0
   reverseButton.disabled=!value.rail
-  surface.previewGauge=value.rail?.gauge
+  surface.previewRail=value.rail
   if(matchMedia('(max-width:850px)').matches){
     libraryPanel.hidden=true
     libraryToggle.setAttribute('aria-pressed','false')
@@ -349,7 +349,7 @@ function preview(at:Point) {
 }
 function drawingAt(at:Point) {
   let match=surface.items.findLast(item=>!item.layer.locked &&
-    item.items.some(p=>hit(p,at,Math.max(6/surface.view.zoom,(item.track?.gauge??0)*.925))))
+    item.items.some(p=>hit(p,at,Math.max(6/surface.view.zoom,(item.track?.width??0)/2))))
   if(!match&&workspace==='draw'){
     let smallest=Infinity
     for(const item of surface.items){
@@ -689,7 +689,8 @@ function renderProperties() {
   }
   if(rail){
     const label=rail.model&&!rail.name.includes(rail.model)?`${rail.name} ${rail.model}`:rail.name
-    properties.append(element('p',`${label}${rail.rail?' · 軌間 '+rail.rail.gauge+' mm':''}`))
+    const width=rail.rail?.envelope?.width
+    properties.append(element('p',`${label}${rail.rail?' · 軌間 '+rail.rail.gauge+' mm':''}${width?' · 幅 '+width+' mm':''}`))
   }
   if(workspace==='draw'&&rail&&!rail.rail)
     properties.append(decorateButton(button('図形に分解',editPartGeometry),'ungroup',true))
@@ -742,7 +743,8 @@ function layerDialog(id?:string) {
   })
 }
 function zoomFit(onlySelected=false) {
-  const bounds=boundsOf(surface.items.filter(i=>!onlySelected||selected.has(i.entity.id)).flatMap(i=>i.items))
+  const bounds=boundsOf(surface.items.filter(i=>!onlySelected||selected.has(i.entity.id)).flatMap<Primitive>(({bounds})=>
+    [{kind:'point',at:bounds.min},{kind:'point',at:bounds.max}]))
   if(bounds)fit(surface.view,bounds,canvas.clientWidth,canvas.clientHeight)
   surface.request()
 }

@@ -5,12 +5,12 @@ import { parseLibrary, parsePart } from './validation.ts'
 import { jsonDownload, read, selectJson, write } from './storage.ts'
 import { button, choices, decorateButton, dialog, element, field, input, numeric } from './ui.ts'
 import { openRailEditor } from './rail-editor.ts'
-import { standardFurniture } from './standard-furniture.ts'
+import { standardBoards, standardFurniture } from './standard-furniture.ts'
 import testData from '../data/rails/test.json' with { type: 'json' }
 import tomixData from '../data/rails/tomix.json' with { type: 'json' }
 
 const standardRails=[...tomixData,...testData].map(value=>parsePart(value))
-const standard=[...standardRails,...standardFurniture]
+const standard=[...standardRails,...standardBoards,...standardFurniture]
 const isTest=(part:Part)=>part.rail?.source.state==='test'
 const tomixStandard=standard.find(part=>part.manufacturer==='TOMIX')?.rail?.ports[0]?.standard
 const sources=[['standard','標準部品','rail'],['mine','マイライブラリ','library'],
@@ -56,7 +56,7 @@ export class PartLibrary {
     const filters=element('div')
     filters.className='library-filters'
     filters.append(this.search,this.category)
-    const note=element('p','道床は模式表示')
+    const note=element('p','幅が未確認の外形は模式表示')
     note.className='library-note'
     header.append(element('h2','部品ライブラリ'),this.tabs,filters,this.controls,note)
     panel.append(header,this.list)
@@ -85,7 +85,8 @@ export class PartLibrary {
     },'次へ')
   }
   private activate(part:Part) {
-    this.placePart(part,standardFurniture.includes(part)?'furniture':undefined)
+    const preferredLayer=standardBoards.includes(part)?'board':standardFurniture.includes(part)?'furniture':undefined
+    this.placePart(part,preferredLayer)
     this.selected=this.source+':'+part.id
     Array.from(this.list.querySelectorAll<HTMLButtonElement>('.part'))
       .find(button=>button.dataset.part===this.selected)?.classList.add('is-selected')
@@ -190,7 +191,7 @@ export class PartLibrary {
     thumbnail.setAttribute('aria-hidden','true')
     thumbnail.width=Math.round(width*dpr);thumbnail.height=Math.round(height*dpr)
     const view=new View(), ctx=thumbnail.getContext('2d')
-    const track=part.rail?trackDrawing(part.geometry,part.rail.gauge):undefined
+    const track=part.rail?trackDrawing(part.geometry,part.rail.gauge,part.rail.envelope?.width):undefined
     const bounds=track?trackBounds(track):boundsOf(part.geometry)
     if(bounds&&ctx){
       ctx.scale(dpr,dpr)
@@ -249,8 +250,11 @@ export class PartLibrary {
           }))
         }
     const source=part.rail?.source
-    const details=element('p',[part.manufacturer,part.model,part.category,part.rail?`軌間 ${part.rail.gauge} mm`:''].filter(Boolean).join(' · '))
-    const evidence=source?.evidence?[element('p',`${source.file} p.${source.page} · ${source.evidence}`)]:[]
+    const width=part.rail?.envelope?.width
+    const details=element('p',[part.manufacturer,part.model,part.category,part.rail?`軌間 ${part.rail.gauge} mm`:'',
+      width?`外形幅 ${width} mm`:''].filter(Boolean).join(' · '))
+    const evidence=source?.evidence?[element('p',[source.file&&`${source.file} p.${source.page}`,
+      source.evidence].filter(Boolean).join(' · '))]:[]
     const description=!part.rail&&part.description?[element('p',part.description)]:[]
     panel=dialog(part.name,[details,...description,...evidence,controls],()=>this.activate(part),'配置')
   }

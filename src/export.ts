@@ -1,6 +1,6 @@
-import { add, angleError, arcPoint, bearing, boundsOf, dimensionParts, distance, line, polar, radians, scale,
+import { add, angleError, arcPoint, bearing, boundsOf, dimensionParts, distance, line, polar, radians, scale, trackStrokeBounds,
   type Arc, type Bounds, type Primitive } from './geometry.ts'
-import { ballastWidth, drawings, forEachSleeper, overlap } from './canvas.ts'
+import { drawings, forEachSleeper, overlap } from './canvas.ts'
 import { locatedPorts, type Project } from './model.ts'
 import { jointLines } from './rails.ts'
 
@@ -15,7 +15,7 @@ export function exportItems(project:Project, ids?:Set<string>, annotations=true,
   const general:ExportItem[]=[], marks:ExportItem[]=[], text:ExportItem[]=[]
   for(const {track,items,entity} of visible){
     if(track){
-      const width=ballastWidth(track.gauge)
+      const {width}=track
       for(const shape of track.center){
         outlines.push({shape,color:'#78858c',width})
         beds.push({shape,color:'#dce2e5',width:width*.88})
@@ -23,7 +23,7 @@ export function exportItems(project:Project, ids?:Set<string>, annotations=true,
       forEachSleeper(track,(a,b)=>sleepers.push({shape:line(a,b),color:'#879399',width:track.gauge*.13}))
       for(const shape of track.rails)rails.push({shape,color:'#26323a',width:track.gauge*.095})
       const model=entity.part?.model.trim()
-      if(labels&&model&&track.center.length)text.push({shape:railLabel(track.center,track.gauge,model),color:'#123c57'})
+      if(labels&&model&&track.center.length)text.push({shape:railLabel(track.center,track.gauge,width,model),color:'#123c57'})
     } else for(const item of items){
       const parts=item.kind==='dimension'?(annotations?dimensionParts(item):[]):
         item.kind==='text'&&!annotations?[]:[item]
@@ -35,7 +35,7 @@ export function exportItems(project:Project, ids?:Set<string>, annotations=true,
   // Furniture and building edges stay visible where they overlap the track footprint.
   return [...outlines,...beds,...sleepers,...rails,...marks,...general,...text]
 }
-function railLabel(center:(Extract<Primitive,{kind:'line'}>|Arc)[],gauge:number,model:string):Primitive {
+function railLabel(center:(Extract<Primitive,{kind:'line'}>|Arc)[],gauge:number,width:number,model:string):Primitive {
   const length=(p:typeof center[number])=>p.kind==='line'?distance(p.a,p.b):p.radius*Math.abs(radians(p.sweep))
   const path=center.reduce((longest,p)=>length(p)>length(longest)?p:longest)
   const size=Math.max(5,Math.min(12,gauge*1.2,length(path)/(Math.max(1,model.length)*.55)))
@@ -45,7 +45,7 @@ function railLabel(center:(Extract<Primitive,{kind:'line'}>|Arc)[],gauge:number,
   const heading=angleError(tangent)
   const angle=heading>90||heading<-90?angleError(heading+180):heading
   const offset=path.kind==='arc'?radial:angle+90
-  const labelCenter=add(midpoint,polar(ballastWidth(gauge)/2+size*.8,offset))
+  const labelCenter=add(midpoint,polar(width/2+size*.8,offset))
   const at=add(labelCenter,add(polar(-model.length*size*.27,angle),polar(-size*.28,angle+90)))
   return {kind:'text',text:model,size,angle,at}
 }
@@ -62,20 +62,8 @@ export function limits(items:ExportItem[]):Bounds {
   return bounds
 }
 function itemBounds({shape,width}:ExportItem) {
-  const b=boundsOf([shape])
-  if(!b||!width)return b
   // Wide stroke paths use flat ends in every output format.
-  if(shape.kind==='line'){
-    const offset=polar(width/2,bearing(shape.a,shape.b)+90)
-    const x=Math.abs(offset.x),y=Math.abs(offset.y)
-    return {min:{x:b.min.x-x,y:b.min.y-y},max:{x:b.max.x+x,y:b.max.y+y}}
-  }
-  if(shape.kind==='arc'){
-    const radii=[Math.max(0,shape.radius-width/2),shape.radius+width/2]
-    const outer=boundsOf(radii.map(radius=>({...shape,radius})))
-    return outer??b
-  }
-  return b
+  return width&&(shape.kind==='line'||shape.kind==='arc')?trackStrokeBounds(shape,width):boundsOf([shape])
 }
 export function plan(bounds:Bounds,width:number,height:number,margin:number,denominator:number):Paper {
   const w=bounds.max.x-bounds.min.x, h=bounds.max.y-bounds.min.y

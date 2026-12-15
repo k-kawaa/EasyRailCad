@@ -110,6 +110,16 @@ export function boundsOf(primitives: Primitive[]): Bounds | undefined {
   primitives.forEach(visit)
   return bounds
 }
+export function trackStrokeBounds(segment:Line|Arc,width:number):Bounds {
+  if(segment.kind==='line'){
+    const offset=polar(width/2,bearing(segment.a,segment.b)+90)
+    const x=Math.abs(offset.x),y=Math.abs(offset.y)
+    return {min:{x:Math.min(segment.a.x,segment.b.x)-x,y:Math.min(segment.a.y,segment.b.y)-y},
+      max:{x:Math.max(segment.a.x,segment.b.x)+x,y:Math.max(segment.a.y,segment.b.y)+y}}
+  }
+  const radii=[Math.max(0,segment.radius-width/2),segment.radius+width/2]
+  return boundsOf(radii.map(radius=>({...segment,radius})))!
+}
 export function hit(p: Primitive, at: Point, tolerance: number): boolean {
   switch (p.kind) {
     case 'line': return distance(at,closestOnSegment(p,at))<=tolerance

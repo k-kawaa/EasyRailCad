@@ -79,6 +79,7 @@ export function openRailEditor(existing:Part|undefined,tomixStandard:string|unde
   const name=input('text',existing?.name??''),model=input('text',existing?.model??'')
   const category=input('text',existing?.category??'自作レール'),description=input('text',existing?.description??'')
   const gauge=input('number',existing?.rail?.gauge??9)
+  const width=input('number',existing?.rail?.envelope?.width??'')
   const mode=choices([['line','直線'],['arc','曲線'],['turnout','分岐'],['detail','詳細']],existing?'detail':'line')
   const length=input('number',100),radius=input('number',280),sweep=input('number',45)
   const direction=choices([['left','左'],['right','右']])
@@ -103,12 +104,19 @@ export function openRailEditor(existing:Part|undefined,tomixStandard:string|unde
   function read():RailGeometry{
     const trackGauge=numeric(gauge)
     if(trackGauge<=0)throw new Error('軌間には正の値を入力してください')
+    const bedWidth=width.value===''?undefined:numeric(width)
+    if(bedWidth!==undefined&&bedWidth<trackGauge)throw new Error('外形幅は軌間以上の値を入力してください')
+    const envelope=bedWidth===undefined?undefined:{width:bedWidth,
+      source:original.envelope?.width===bedWidth?original.envelope.source:'ユーザー入力'}
     const kind=mode.value as Template|'detail'
-    if(kind==='detail')return {geometry:segments.read(),rail:{gauge:trackGauge,ports:ports.read(),paths:paths.read(),source:{state:'user'}}}
+    if(kind==='detail')return {geometry:segments.read(),rail:{gauge:trackGauge,ports:ports.read(),paths:paths.read(),
+      envelope,source:{state:'user'}}}
     const angle=kind==='line'?0:numeric(sweep)
     if(kind!=='line'&&angle<=0)throw new Error('曲がる角度には正の値を入力してください')
-    return railTemplate(kind,kind==='arc'?0:numeric(length),kind==='line'?0:numeric(radius),
+    const value=railTemplate(kind,kind==='arc'?0:numeric(length),kind==='line'?0:numeric(radius),
       direction.value==='right'?-angle:angle,trackGauge,standard.value)
+    if(envelope)value.rail.envelope=envelope
+    return value
   }
   function update(){
     const detail=mode.value==='detail'
@@ -117,13 +125,13 @@ export function openRailEditor(existing:Part|undefined,tomixStandard:string|unde
     const ctx=preview.getContext('2d')!
     ctx.clearRect(0,0,preview.width,preview.height)
     try {
-      const value=read(), track=trackDrawing(value.geometry,value.rail.gauge),bounds=trackBounds(track)
+      const value=read(), track=trackDrawing(value.geometry,value.rail.gauge,value.rail.envelope?.width),bounds=trackBounds(track)
       if(bounds){const view=new View();fit(view,bounds,preview.width,preview.height,10);paintTrack(ctx,view,track)}
     } catch { /* Incomplete fields are reported when saving. */ }
   }
   const metadata=row()
   metadata.append(field('名称',name),field('型番',model),field('カテゴリ',category),field('説明',description),
-    field('軌間 (mm)',gauge),field('作成方法',mode))
+    field('軌間 (mm)',gauge),field('外形幅 (mm・任意)',width),field('作成方法',mode))
   const panel=dialog('マイライブラリ · 自作レール',[metadata,basic,detailed,preview],()=>save({
     ...read(),name:name.value.trim(),model:model.value.trim(),category:category.value.trim(),description:description.value,
   }),'マイライブラリに保存')

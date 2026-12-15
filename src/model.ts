@@ -2,7 +2,8 @@ import { arcPoint, bearing, distance, line, place, transform, type Point, type P
 
 export type Port = { id: string; at: Point; angle: number; standard: string }
 export type Rail = { gauge: number; ports: Port[]; paths: { from: string; to: string; segments: number[] }[];
-  source: { state: 'test' | 'user' | 'verified'; file?: string; page?: number; evidence?: string } }
+  envelope?: { width: number; source: string };
+  source: { state: 'test' | 'user' | 'verified'; file?: string; page?: number; url?: string; evidence?: string } }
 export type Part = { id: string; revision: number; name: string; category: string;
   manufacturer: string; model: string; description: string; geometry: Primitive[]; rail?: Rail }
 export type Entity = { id: string; layer: string; pose: Pose; geometry: Primitive[]; part?: Part; group?: string }
