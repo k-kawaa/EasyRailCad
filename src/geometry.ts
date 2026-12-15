@@ -56,6 +56,60 @@ export function closestOnSegment(segment: Line|Arc, at: Point): Point {
   return distance(at,start)<=distance(at,end)?start:end
 }
 export const line = (a: Point, b: Point): Line => ({ kind: 'line', a, b })
+export type MoveGeometry = { points:Point[]; edges:Line[] }
+export function moveGeometry(items:Primitive[]):MoveGeometry {
+  const points:Point[]=[],edges:Line[]=[]
+  for(const item of items){
+    if(item.kind==='line'){points.push(item.a,item.b);edges.push(item)}
+    else if(item.kind==='arc')points.push(arcPoint(item,item.start),arcPoint(item,item.start+item.sweep))
+    else if(item.kind==='point')points.push(item.at)
+    else if(item.kind==='dimension')points.push(item.a,item.b)
+  }
+  return {points,edges}
+}
+type MoveAlignment = { delta:Point; mark?:Point; guides?:Line[] }
+const dot=(a:Point,b:Point)=>a.x*b.x+a.y*b.y
+export function alignMove(source:MoveGeometry,targets:MoveGeometry[],delta:Point,tolerance:number,snapCorners:boolean):MoveAlignment|undefined {
+  let best=tolerance, match:MoveAlignment|undefined
+  if(snapCorners)for(const point of source.points){
+    const at=add(point,delta)
+    for(const target of targets)for(const mark of target.points){
+      const gap=distance(at,mark)
+      if(gap>=best)continue
+      best=gap;match={delta:sub(mark,point),mark}
+    }
+  }
+  if(match)return match
+  const first=alignMoveEdge(source.edges,targets,delta,tolerance)
+  if(!first)return
+  const offset=add(delta,first.correction)
+  const second=alignMoveEdge(source.edges,targets,offset,tolerance,first.normal)
+  return second?{delta:add(offset,second.correction),guides:[first.guide,second.guide]}:
+    {delta:offset,guides:[first.guide]}
+}
+function alignMoveEdge(edges:Line[],targets:MoveGeometry[],delta:Point,tolerance:number,previousNormal?:Point) {
+  let best=tolerance, match:{correction:Point;normal:Point;guide:Line}|undefined
+  for(const edge of edges){
+    const direction=sub(edge.b,edge.a),length=distance(edge.a,edge.b)
+    if(!length)continue
+    const tangent=scale(direction,1/length),normal={x:-tangent.y,y:tangent.x}
+    if(previousNormal&&Math.abs(dot(normal,previousNormal))>1e-8)continue
+    const start=add(edge.a,delta)
+    for(const target of targets)for(const reference of target.edges){
+      const span=sub(reference.b,reference.a),width=distance(reference.a,reference.b)
+      if(!width||Math.abs(dot(span,normal))/width>1e-8)continue
+      const offset=sub(reference.a,start),gap=dot(offset,normal)
+      if(Math.abs(gap)>=best)continue
+      const first=dot(offset,tangent),second=first+dot(span,tangent)
+      const from=Math.max(0,Math.min(first,second)),to=Math.min(length,Math.max(first,second))
+      if(to<=from)continue
+      const correction=scale(normal,gap), aligned=add(start,correction)
+      best=Math.abs(gap)
+      match={correction,normal,guide:line(add(aligned,scale(tangent,from)),add(aligned,scale(tangent,to)))}
+    }
+  }
+  return match
+}
 export const rectangle = (a: Point, b: Point): Line[] => {
   const c = { x: b.x, y: a.y }, d = { x: a.x, y: b.y }
   return [line(a, c), line(c, b), line(b, d), line(d, a)]

@@ -47,7 +47,8 @@ export function entityDraft(entity:Entity):DraftShape|undefined {
 }
 
 export function closedShapeArea(entity:Entity,at:Point):number|undefined {
-  const shape=entityDraft(entity)
+  if(entity.part?.rail)return
+  const shape=entity.part?entityDraft({...entity,part:undefined,geometry:entity.part.geometry}):entityDraft(entity)
   if(shape?.kind==='circle'&&distance(shape.at,at)<shape.radius)return Math.PI*shape.radius**2
   if(shape?.kind!=='rect')return
   const local=transform(sub(at,shape.at),{...origin,angle:-shape.angle})

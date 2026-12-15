@@ -1,7 +1,7 @@
-import { add, alignmentGuides, angleError, arcIntersections, arcPoint, bearing, boundsOf, closestOnSegment, distance, hit, intersection, line, place, polar, rectangle,
+import { add, alignMove, alignmentGuides, angleError, arcIntersections, arcPoint, bearing, boundsOf, closestOnSegment, distance, hit, intersection, line, moveGeometry, place, polar, rectangle,
   rectangleCorners, scale, sub, transform, wrap,
-  type Point, type Pose, type Primitive } from './geometry.ts'
-import { Surface, fit, overlap } from './canvas.ts'
+  type Bounds, type MoveGeometry, type Point, type Pose, type Primitive } from './geometry.ts'
+import { Surface, fit, overlap, type Drawing } from './canvas.ts'
 import { History, emptyProject, locatedPorts, origin, primitives, uid, type Entity, type LocatedPort, type Part, type Project } from './model.ts'
 import { checkTrack, compatible, connectedPartIds, connectPlacement, errors, mate, placePortAt, portKey, retainedConnections,
   positionTolerance, snapMovedPorts, snapReleasePixels, snapTargets, type MoveSnap } from './rails.ts'
@@ -33,7 +33,8 @@ let measureRightAngle=false, measureNormal:Point|undefined
 const measuring=()=>tool==='measure'||tool==='measureAngle'
 let heldTarget:string|undefined, manualTarget:string|undefined
 let ready=false, saveQueue=Promise.resolve(), clipboard:Entity[]=[]
-type Move = { ids:Set<string>; ports:LocatedPort[]; held?:MoveSnap }
+type Move = { ids:Set<string>; ports:LocatedPort[]; held?:MoveSnap;
+  alignment?:{bounds:Bounds; source:MoveGeometry; targets:Map<Drawing,MoveGeometry>}|null }
 let moving:(Move & {geometry:Primitive[];anchor?:Point})|undefined
 let pointerDrag:(Move & {anchor:Point;blocked?:string})|undefined
 const pointers=new Map<number,Point>()
@@ -133,7 +134,7 @@ function addEntity(geometry:Primitive[],pose=origin,definition?:Part,preferred?:
   selected.clear();selected.add(entity.id)
   commit({...project(),entities:[...project().entities,entity],connections:[...project().connections,...links]})
 }
-function snap(at:Point) {
+function snap(at:Point,excluded?:ReadonlySet<string>) {
   surface.mark=undefined
   const measurement=measuring()
   const anchor=moving?.anchor??points.at(-1)
@@ -146,8 +147,9 @@ function snap(at:Point) {
   const candidates:Point[]=[], lines:Extract<Primitive,{kind:'line'}>[]=[]
   const projections:Point[]=[]
   if(snapOptions.grid&&!measurement) candidates.push({x:Math.round(at.x/10)*10,y:Math.round(at.y/10)*10})
-  if(snapOptions.port) candidates.push(...surface.portsNear(at,radius).map(p=>p.at))
-  for(const drawing of surface.items) if(overlap(area,drawing.bounds)) for(const item of drawing.items) {
+  if(snapOptions.port)for(const port of surface.portsNear(at,radius))
+    if(!excluded?.has(port.entity))candidates.push(port.at)
+  for(const drawing of surface.items) if(!excluded?.has(drawing.entity.id)&&overlap(area,drawing.bounds)) for(const item of drawing.items) {
     if(measurement&&snapOptions.onGeometry&&(item.kind==='line'||item.kind==='arc'))
       projections.push(closestOnSegment(item,at))
     if(item.kind==='line') {
@@ -380,8 +382,30 @@ function moveTargets(selection:ReadonlySet<string>) {
 function movePorts(ids:ReadonlySet<string>) {
   return surface.ports.filter(port=>ids.has(port.entity)&&!surface.occupied.has(portKey(port)))
 }
+function moveAlignment(move:Move,delta:Point) {
+  if(move.alignment===undefined){
+    const items=surface.items.filter(item=>!item.track&&move.ids.has(item.entity.id)).flatMap(item=>item.items)
+    const bounds=boundsOf(items)
+    move.alignment=bounds?{bounds,source:moveGeometry(items),targets:new Map()}:null
+  }
+  if(!move.alignment)return
+  const {bounds,source,targets}=move.alignment
+  if(!source.points.length&&!source.edges.length)return
+  const tolerance=8/surface.view.zoom
+  const area={min:add(add(bounds.min,delta),{x:-tolerance,y:-tolerance}),
+    max:add(add(bounds.max,delta),{x:tolerance,y:tolerance})}
+  const nearby:MoveGeometry[]=[]
+  for(const drawing of surface.items){
+    if(move.ids.has(drawing.entity.id)||!overlap(area,drawing.bounds))continue
+    let geometry=targets.get(drawing)
+    if(!geometry){geometry=moveGeometry(drawing.items);targets.set(drawing,geometry)}
+    nearby.push(geometry)
+  }
+  return alignMove(source,nearby,delta,tolerance,snapOptions.end)
+}
 function movePose(move:Move,anchor:Point,at:Point,byClick=false):Pose {
   surface.mark=undefined
+  surface.guides=[]
   const delta=sub(at,anchor)
   move.held=snapOn&&snapOptions.port&&!(byClick&&ortho)?
     snapMovedPorts(move.ports,(point,radius)=>surface.portsNear(point,radius),surface.occupied,
@@ -392,8 +416,17 @@ function movePose(move:Move,anchor:Point,at:Point,byClick=false):Pose {
     report(`移動して接続 ${source.id} → ${target.id} · 回転 ${Number(pose.angle.toFixed(2))}°`)
     return pose
   }
+  if(snapOn&&!(byClick&&ortho)){
+    const aligned=moveAlignment(move,delta)
+    if(aligned){
+      surface.mark=aligned.mark
+      surface.guides=aligned.guides??[]
+      report(aligned.mark?'端点を合わせて移動':'辺を揃えて移動')
+      return {...aligned.delta,angle:0}
+    }
+  }
   if(byClick){
-    const offset=sub(snap(at),anchor)
+    const offset=sub(snap(at,move.ids),anchor)
     report(`移動先を指定 · ΔX ${offset.x.toFixed(2)} / ΔY ${offset.y.toFixed(2)} mm`)
     return {...offset,angle:0}
   }
@@ -944,7 +977,7 @@ toolbar.append(
 
 let start:Point|undefined, last:Point|undefined, pan=false
 function clearPointerDrag() {
-  if(pointerDrag)surface.mark=undefined
+  if(pointerDrag){surface.mark=undefined;surface.guides=[]}
   pointerDrag=undefined
   if(surface.dragPreview){
     surface.dragPreview=undefined

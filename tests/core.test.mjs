@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { View, alignmentGuides, angleError, arcIntersections, arcPoint, closestOnSegment, distance, line,
+import { View, alignMove, alignmentGuides, angleError, arcIntersections, arcPoint, closestOnSegment, distance, line, moveGeometry,
   rectangle, rectangleCorners, sub, transform } from '../src/geometry.ts'
 import { History, emptyLibrary, emptyProject, locatedPorts, origin, primitives } from '../src/model.ts'
 import { aligned, checkTrack, connectedPartIds, connectPlacement, mate, portKey, PortIndex, retainedConnections, snapMovedPorts, snapTargets } from '../src/rails.ts'
@@ -46,11 +46,32 @@ test('standard boards and tables retain their actual footprint in saved drawings
     const restored=parseProject(JSON.parse(JSON.stringify({...emptyProject(),entities:[table]})))
     assert.deepEqual(restored.entities[0].part,part)
     assert.deepEqual(locatedPorts(restored.entities[0]),[])
+    assert.equal(closedShapeArea(restored.entities[0],transform({x:width/2,y:depth/2},table.pose)),width*depth)
     assert.equal(exportItems(restored).length,4)
   }
   const legacy={...standardFurniture[0],category:'家具',revision:1}
   const project=parseProject({...emptyProject(),entities:[entity('old table',legacy)]})
   assert.deepEqual(project.entities[0].part,legacy)
+})
+test('move snapping joins nearby corners or overlapping parallel edges without changing shape',()=>{
+  const table=moveGeometry(rectangle({x:0,y:0},{x:100,y:50}))
+  const corner={x:200,y:100}
+  const board=moveGeometry(rectangle(corner,{x:350,y:180}))
+  const nearCorner=alignMove(table,[board],{x:96,y:46},8,true)
+  assert.deepEqual(nearCorner,{delta:{x:100,y:50},mark:corner})
+  const walls=moveGeometry([
+    line({x:150,y:120},{x:400,y:120}),
+    line({x:220,y:70},{x:220,y:300}),
+  ])
+  const nearEdges=alignMove(table,[walls],{x:224,y:123},8,false)
+  assert.deepEqual(nearEdges.delta,{x:220,y:120})
+  assert.equal(nearEdges.guides.length,2)
+  assert.equal(alignMove(table,[board],{x:-100,y:125},8,true),undefined)
+  const rotation={x:0,y:0,angle:30}
+  const turned=(a,b)=>line(transform(a,rotation),transform(b,rotation))
+  const slope=alignMove(moveGeometry([turned({x:0,y:0},{x:120,y:0})]),
+    [moveGeometry([turned({x:10,y:40},{x:200,y:40})])],transform({x:30,y:43},rotation),8,false)
+  near(distance(slope.delta,transform({x:30,y:40},rotation)),0)
 })
 test('custom rail forms derive compatible ports and routes for both curve directions',()=>{
   for(const kind of ['line','arc','turnout']) for(const sweep of [45,-45]){
