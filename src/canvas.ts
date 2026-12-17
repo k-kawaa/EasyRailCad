@@ -1,9 +1,11 @@
 import { View, add, arcPoint, bearing, boundsOf, dimensionParts, distance, polar, radians, scale, sub, trackStrokeBounds, transform,
   type Arc, type Bounds, type Line, type Point, type Pose, type Primitive } from './geometry.ts'
-import { primitives, locatedPorts, type Entity, type Layer, type Project } from './model.ts'
+import { primitives, locatedPorts, type BridgeStyle, type Entity, type Layer, type Part, type Project } from './model.ts'
 import { checkTrack, endpointKey, jointLines, PortIndex } from './rails.ts'
+import { supportMarks, type SupportLabelMode } from './elevation.ts'
+import { bridgeDrawing, bridgeStyleFor } from './bridge.ts'
 type Track = Line | Arc
-type TrackDrawing = { center: Track[]; rails: Track[]; gauge: number; width: number }
+type TrackDrawing = { center: Track[]; rails: Track[]; gauge: number; width: number; bridge?:ReturnType<typeof bridgeDrawing> }
 export type Drawing = { entity: Entity; layer: Layer; items: Primitive[]; bounds: Bounds; track?: TrackDrawing }
 type DragPreview = { ids:Set<string>; items:Drawing[]; joints:Line[]; pose:Pose }
 
@@ -15,14 +17,18 @@ export function drawings(project: Project): Drawing[] {
   return project.entities.flatMap(entity=>{
     const layer=layers.get(entity.layer)
     if (!layer?.visible) return []
-    const items=primitives(entity), rail=entity.part?.rail
-    const track=rail?trackDrawing(items,rail.gauge,rail.envelope?.width):undefined
+    const items=primitives(entity)
+    const track=entity.part?.rail?partTrackDrawing(entity.part,items):undefined
     const bounds=track?trackBounds(track):boundsOf(items)
     return bounds ? [{entity,layer,items,bounds,track}] : []
   })
 }
 export const overlap=(a:Bounds,b:Bounds)=>a.min.x<=b.max.x && b.min.x<=a.max.x && a.min.y<=b.max.y && b.min.y<=a.max.y
-export function trackDrawing(items: Primitive[], gauge: number, width=schematicTrackWidth(gauge)): TrackDrawing {
+export function partTrackDrawing(part:Part,items=part.geometry) {
+  const rail=part.rail!
+  return trackDrawing(items,rail.gauge,rail.envelope?.width,bridgeStyleFor(part))
+}
+export function trackDrawing(items: Primitive[], gauge: number, width=schematicTrackWidth(gauge),style?:BridgeStyle): TrackDrawing {
   const center=items.filter((item): item is Track=>item.kind==='line'||item.kind==='arc')
   const rails=center.flatMap<Track>(item=>{
     if(item.kind==='line'){
@@ -36,9 +42,12 @@ export function trackDrawing(items: Primitive[], gauge: number, width=schematicT
       return [-gauge/2,gauge/2].map(offset=>({...item,radius:item.radius+offset}))
     return [item]
   })
-  return {center,rails,gauge,width}
+  const bridge=style&&center.length===2&&center[0].kind==='line'&&center[1].kind==='line'?
+    bridgeDrawing([center[0],center[1]],width,style):undefined
+  return {center,rails,gauge,width,bridge}
 }
 export function trackBounds(track: TrackDrawing): Bounds | undefined {
+  if(track.bridge)return trackStrokeBounds(track.bridge.deck,track.bridge.width)
   return boundsOf(track.center.flatMap(segment=>{
     const {min,max}=trackStrokeBounds(segment,track.width)
     return [{kind:'point',at:min},{kind:'point',at:max}]
@@ -72,6 +81,14 @@ type TrackStyle = { outline: string; fill: string; rail: string }
 const trackStyle: TrackStyle = {outline:'#84939c',fill:'#48545e',rail:'#e6ecef'}
 const selectedTrack: TrackStyle = {outline:'#ffe086',fill:'#64604d',rail:'#fff0c7'}
 const previewTrack: TrackStyle = {outline:'#78d7ff',fill:'#284f64',rail:'#c9f1ff'}
+function paintBridgeDeck(ctx:CanvasRenderingContext2D,view:View,track:TrackDrawing,style:TrackStyle) {
+  const bridge=track.bridge
+  if(!bridge)return
+  const fill=bridge.style==='concrete'?'#53636d':'#294552'
+  strokeTrack(ctx,view,[bridge.deck],Math.max(2,bridge.width*view.zoom),fill)
+  strokeTrack(ctx,view,bridge.edge,1.2,style.outline)
+  if(bridge.width*view.zoom>=9)strokeTrack(ctx,view,bridge.detail,1,style.outline)
+}
 function paintBallast(ctx: CanvasRenderingContext2D,view: View,track: TrackDrawing,
   edge: boolean,style: TrackStyle,thumbnail: boolean) {
   const width=track.width*view.zoom
@@ -113,6 +130,7 @@ export function paintTrack(ctx: CanvasRenderingContext2D,view: View,track: Track
   style=trackStyle,thumbnail=false) {
   ctx.save()
   ctx.lineCap='butt'
+  paintBridgeDeck(ctx,view,track,style)
   paintBallast(ctx,view,track,true,style,thumbnail)
   paintBallast(ctx,view,track,false,style,thumbnail)
   paintSleepers(ctx,view,track)
@@ -155,7 +173,7 @@ export class Surface {
   occupied=new Set<string>()
   selected=new Set<string>()
   preview: Primitive[]=[]
-  previewRail?: { gauge:number; envelope?:{width:number} }
+  previewRail?: Part
   guides: Line[]=[]
   mark?: Point
   connectionCandidates: Point[]=[]
@@ -167,6 +185,8 @@ export class Surface {
   trackCheck?: ReturnType<typeof checkTrack>
   private joints: Line[]=[]
   private connections:Project['connections']=[]
+  private supports:ReturnType<typeof supportMarks>=[]
+  supportLabelMode:SupportLabelMode='p'
   private frame=0
   private queuedPreview?:()=>void
   private baseState:unknown[]=[]
@@ -189,6 +209,7 @@ export class Surface {
     this.ports=this.items.flatMap(item=>locatedPorts(item.entity))
     this.portIndex=new PortIndex(this.ports)
     this.connections=project.connections
+    this.updateSupportLabels()
     this.joints=jointLines(this.connections,this.ports)
     this.alignmentPoints= [
       ...this.ports.map(port=>port.at),
@@ -206,6 +227,15 @@ export class Surface {
     this.request()
   }
   portsNear(at:Point,radius:number) { return this.portIndex.near(at,radius) }
+  setSupportLabelMode(mode:SupportLabelMode) {
+    if(mode===this.supportLabelMode)return
+    this.supportLabelMode=mode
+    this.updateSupportLabels()
+    this.request()
+  }
+  private updateSupportLabels() {
+    this.supports=supportMarks(this.items.map(item=>item.entity),this.connections,this.supportLabelMode)
+  }
   beginDrag(ids:Set<string>) {
     this.dragPreview={
       ids,items:this.items.filter(item=>ids.has(item.entity.id)),
@@ -236,7 +266,7 @@ export class Surface {
     const width=Math.round(w*dpr), height=Math.round(h*dpr)
     if(canvas.width!==width||canvas.height!==height) {canvas.width=width;canvas.height=height}
     const state=[this.items,this.trackCheck,this.dragPreview?.ids,view.x,view.y,view.zoom,w,h,dpr,
-      this.grid,this.showJoints,this.showPorts]
+      this.grid,this.showJoints,this.showPorts,this.supports]
     const changedSelection=this.selected.size!==this.baseSelection.size||
       [...this.selected].some(id=>!this.baseSelection.has(id))
     if(changedSelection||state.some((value,index)=>value!==this.baseState[index])){
@@ -252,21 +282,47 @@ export class Surface {
     this.drawOverlay(w,h)
   }
   private paintDrawings(ctx:CanvasRenderingContext2D,view:View,items:Drawing[],visible:Bounds,excluded?:Set<string>,moving=false) {
-    const tracks: {track: TrackDrawing; style: TrackStyle}[]=[]
+    const levels=new Map<number,{track:TrackDrawing; style:TrackStyle}[]>()
     for(const item of items)if(!excluded?.has(item.entity.id)&&overlap(item.bounds,visible)) {
       const selected=moving||this.selected.has(item.entity.id)
       if(item.track){
-        const style=selected?selectedTrack:{...trackStyle,outline:item.layer.color}
+        const h=item.entity.elevation
+        const level=h?Math.max(h.start,h.end):0
+        const style=selected?{...selectedTrack}: {...trackStyle,outline:item.layer.color}
+        if(level>0){
+          const sloped=h!.start!==h!.end
+          style.fill=sloped?'#554570':'#235978'
+          if(!selected)style.outline=sloped?'#d1b8f7':'#8dd0fc'
+        }
+        const tracks=levels.get(level)??[]
         tracks.push({track:item.track,style})
+        levels.set(level,tracks)
       } else {
         ctx.lineWidth=selected?2:1
         paint(ctx,view,item.items,selected?'#ffe086':item.layer.color)
       }
     }
-    for(const {track,style} of tracks)paintBallast(ctx,view,track,true,style,false)
-    for(const {track,style} of tracks)paintBallast(ctx,view,track,false,style,false)
-    for(const {track} of tracks)paintSleepers(ctx,view,track)
-    for(const {track,style} of tracks)paintSteel(ctx,view,track,style)
+    for(const [,tracks] of [...levels].sort(([a],[b])=>a-b)){
+      for(const {track,style} of tracks)paintBridgeDeck(ctx,view,track,style)
+      for(const {track,style} of tracks)paintBallast(ctx,view,track,true,style,false)
+      for(const {track,style} of tracks)paintBallast(ctx,view,track,false,style,false)
+      for(const {track} of tracks)paintSleepers(ctx,view,track)
+      for(const {track,style} of tracks)paintSteel(ctx,view,track,style)
+    }
+  }
+  private paintSupports(ctx:CanvasRenderingContext2D,view:View,visible:Bounds,drag?:Set<string>) {
+    ctx.save()
+    ctx.font='bold 12px sans-serif'
+    for(const {at,label,owners} of this.supports){
+      const moving=owners.some(id=>this.dragPreview?.ids.has(id))
+      if(moving!==!!drag||at.x<visible.min.x||at.x>visible.max.x||at.y<visible.min.y||at.y>visible.max.y)continue
+      const {x,y}=view.screen(at)
+      ctx.fillStyle='#ffe086';ctx.fillRect(x-3,y-3,6,6)
+      ctx.strokeStyle='#121c24';ctx.lineWidth=3
+      ctx.strokeText(label,x+7,y-7)
+      ctx.fillText(label,x+7,y-7)
+    }
+    ctx.restore()
   }
   private drawBase(w:number,h:number) {
     const {baseCtx:ctx,view}=this
@@ -293,6 +349,7 @@ export class Surface {
       },visible))
       strokeTrack(ctx,view,joints,1.4,'#182027')
     }
+    this.paintSupports(ctx,view,visible)
     ctx.lineWidth=1
     if(this.trackCheck){
       const inView=(p:Point)=>p.x>=-12&&p.x<=w+12&&p.y>=-12&&p.y<=h+12
@@ -335,7 +392,7 @@ export class Surface {
   private drawOverlay(w:number,h:number) {
     const {ctx,view}=this
     if(this.dragPreview){
-      const {items,pose,joints}=this.dragPreview
+      const {items,pose,joints,ids}=this.dragPreview
       const translated=new View()
       translated.zoom=view.zoom
       translated.x=view.x+pose.x*view.zoom;translated.y=view.y-pose.y*view.zoom
@@ -350,10 +407,11 @@ export class Surface {
       ctx.translate(-translated.x,-translated.y)
       this.paintDrawings(ctx,translated,items,visible,undefined,true)
       if(this.showJoints)strokeTrack(ctx,translated,joints,1.4,'#182027')
+      this.paintSupports(ctx,translated,visible,ids)
       ctx.restore()
     }
     ctx.lineWidth=1
-    if(this.previewRail) paintTrack(ctx,view,trackDrawing(this.preview,this.previewRail.gauge,this.previewRail.envelope?.width),previewTrack)
+    if(this.previewRail) paintTrack(ctx,view,partTrackDrawing(this.previewRail,this.preview),previewTrack)
     else {
       ctx.setLineDash([5,3]);paint(ctx,view,this.preview,'#78d7ff');ctx.setLineDash([])
     }

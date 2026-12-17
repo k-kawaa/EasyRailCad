@@ -1,22 +1,20 @@
 import { View, boundsOf, place } from './geometry.ts'
-import { fit, paint, paintTrack, trackBounds, trackDrawing } from './canvas.ts'
+import { fit, paint, paintTrack, partTrackDrawing, trackBounds } from './canvas.ts'
 import { emptyLibrary, origin, primitives, uid, type Entity, type Library, type Part } from './model.ts'
 import { parseLibrary, parsePart } from './validation.ts'
 import { jsonDownload, read, selectJson, write } from './storage.ts'
 import { button, choices, decorateButton, dialog, element, field, input, numeric } from './ui.ts'
 import { openRailEditor } from './rail-editor.ts'
 import { standardBoards, standardFurniture } from './standard-furniture.ts'
-import testData from '../data/rails/test.json' with { type: 'json' }
-import tomixData from '../data/rails/tomix.json' with { type: 'json' }
+import { standardRails } from './rail-catalog.ts'
 
-const standardRails=[...tomixData,...testData].map(value=>parsePart(value))
 const standard=[...standardRails,...standardBoards,...standardFurniture]
 const isTest=(part:Part)=>part.rail?.source.state==='test'
 const tomixStandard=standard.find(part=>part.manufacturer==='TOMIX')?.rail?.ports[0]?.standard
 const sources=[['standard','標準部品','rail'],['mine','マイライブラリ','library'],
   ['favorites','お気に入り','star'],['test','試験用','test']] as const
 type Source=typeof sources[number][0]
-const categoryOrder=['直線','曲線','分岐','交差','複線']
+const categoryOrder=['直線','曲線','分岐','交差','複線','複線（高架対応）','高架・単線','高架・複線']
 const compareCategory=(a:string,b:string)=>{
   const rank=(value:string)=>(categoryOrder.indexOf(value)+1||categoryOrder.length+1)
   return rank(a)-rank(b)||a.localeCompare(b,'ja')
@@ -191,7 +189,7 @@ export class PartLibrary {
     thumbnail.setAttribute('aria-hidden','true')
     thumbnail.width=Math.round(width*dpr);thumbnail.height=Math.round(height*dpr)
     const view=new View(), ctx=thumbnail.getContext('2d')
-    const track=part.rail?trackDrawing(part.geometry,part.rail.gauge,part.rail.envelope?.width):undefined
+    const track=part.rail?partTrackDrawing(part):undefined
     const bounds=track?trackBounds(track):boundsOf(part.geometry)
     if(bounds&&ctx){
       ctx.scale(dpr,dpr)

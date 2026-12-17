@@ -1,5 +1,6 @@
 import { angleError, distance, type Primitive } from './geometry.ts'
-import { type Library, type Part, type Project } from './model.ts'
+import { type Entity, type Library, type Part, type Project } from './model.ts'
+import { validElevation } from './elevation.ts'
 import { angleTolerance, endpointKey, positionTolerance, retainedConnections, segmentEnds } from './rails.ts'
 
 function requireValue(condition: unknown, field: string): asserts condition {
@@ -94,6 +95,10 @@ export function parsePart(value: unknown, userOnly=false): Part {
   })
   requireValue(usedPorts.size===ports.length && usedSegments.size===part.geometry.length,'未使用の端点または図形')
   part.rail={gauge,ports,paths,source:{state}}
+  if(r.bridgeStyle!==undefined){
+    requireValue(r.bridgeStyle==='truss'||r.bridgeStyle==='bowstring'||r.bridgeStyle==='concrete','橋の表示形式')
+    part.rail.bridgeStyle=r.bridgeStyle
+  }
   if(r.envelope!==undefined){
     const envelope=object(r.envelope,'外形'), width=number(envelope.width,'外形幅')
     requireValue(width>=gauge,'外形幅')
@@ -140,8 +145,19 @@ export function parseProject(value: unknown): Project {
     const geometry=array(e.geometry,'図形一覧').map(primitive)
     const part=e.part===undefined ? undefined:parsePart(e.part)
     requireValue(part ? geometry.length===0 : geometry.length>0,'配置の形状')
-    return {id:string(e.id,'配置ID',true),layer,pose:{...point(pose,'配置座標'),angle:number(pose.angle,'配置角度')},
+    const entity:Entity={id:string(e.id,'配置ID',true),layer,pose:{...point(pose,'配置座標'),angle:number(pose.angle,'配置角度')},
       geometry,part,group:e.group===undefined ? undefined:string(e.group,'グループID',true)}
+    if(e.elevation!==undefined){
+      const h=object(e.elevation,'線路の高さ')
+      requireValue(h.supportPlan===undefined||h.supportPlan===true,'橋脚配置計画')
+      const elevation={start:number(h.start,'始点の高さ'),end:number(h.end,'終点の高さ'),
+        startPier:h.startPier===undefined?undefined:string(h.startPier,'始点の橋脚',true),
+        endPier:h.endPier===undefined?undefined:string(h.endPier,'終点の橋脚',true),
+        ...(h.supportPlan?{supportPlan:true as const}:{})}
+      requireValue(validElevation(entity,elevation),'線路の高さと橋脚の組み合わせ')
+      entity.elevation=elevation
+    }
+    return entity
   })
   unique(entities.map(e=>e.id),'配置ID重複')
   const endpoint=(value:unknown)=>{

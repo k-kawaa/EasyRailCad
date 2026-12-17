@@ -1,12 +1,16 @@
 import { arcPoint, bearing, distance, line, place, transform, type Point, type Pose, type Primitive } from './geometry.ts'
 
 export type Port = { id: string; at: Point; angle: number; standard: string }
+export type BridgeStyle = 'truss' | 'bowstring' | 'concrete'
 export type Rail = { gauge: number; ports: Port[]; paths: { from: string; to: string; segments: number[] }[];
   envelope?: { width: number; source: string };
+  bridgeStyle?: BridgeStyle;
   source: { state: 'test' | 'user' | 'verified'; file?: string; page?: number; url?: string; evidence?: string } }
 export type Part = { id: string; revision: number; name: string; category: string;
   manufacturer: string; model: string; description: string; geometry: Primitive[]; rail?: Rail }
-export type Entity = { id: string; layer: string; pose: Pose; geometry: Primitive[]; part?: Part; group?: string }
+export type RailElevation = { start: number; end: number; startPier?: string; endPier?: string; supportPlan?:true }
+export type Entity = { id: string; layer: string; pose: Pose; geometry: Primitive[]; part?: Part; group?: string;
+  elevation?: RailElevation }
 export type Layer = { id: string; name: string; color: string; visible: boolean; locked: boolean }
 export type Endpoint = { entity: string; port: string }
 export type Connection = { a: Endpoint; b: Endpoint }
@@ -28,10 +32,23 @@ export const emptyProject = (): Project => ({
 })
 export const primitives = (entity: Entity) =>
   (entity.part?.geometry ?? entity.geometry).map(p => place(p,entity.pose))
-export const locatedPorts = (entity: Entity) => (entity.part?.rail?.ports ?? []).map(port => ({
-  ...port, at: transform(port.at,entity.pose), angle: port.angle+entity.pose.angle,
-  entity: entity.id, gauge: entity.part!.rail!.gauge,
-}))
+export function doubleHighTrack(part:Part|undefined) {
+  if(part?.manufacturer!=='TOMIX'||part.rail?.source.state!=='verified'||
+    !/^D[SC][0-9.\-]+(?:-SL)?\(F\)$/.test(part.model)||
+    part.rail.ports.length!==4||part.rail.paths.length!==2||part.geometry.length!==2||
+    !part.rail.paths.every(path=>path.segments.length===1))return
+  return part.rail.paths
+}
+export function locatedPorts(entity: Entity) {
+  const rail=entity.part?.rail
+  if(!rail)return []
+  const elevation=entity.elevation, routes=elevation?doubleHighTrack(entity.part):undefined
+  return rail.ports.map((port,index)=>{
+    const start=routes?routes.some(path=>path.from===port.id):index===0
+    return {...port,at:transform(port.at,entity.pose),angle:port.angle+entity.pose.angle,
+      entity:entity.id,gauge:rail.gauge,height:(start?elevation?.start:elevation?.end)??0}
+  })
+}
 export type LocatedPort = ReturnType<typeof locatedPorts>[number]
 export function segmentEnds(p: Primitive): [Omit<Port,'id'|'standard'>,Omit<Port,'id'|'standard'>] | undefined {
   if (p.kind==='line' && distance(p.a,p.b)>0)

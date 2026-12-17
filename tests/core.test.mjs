@@ -12,6 +12,7 @@ import { drawings } from '../src/canvas.ts'
 import { railTemplate } from '../src/rail-editor.ts'
 import { standardBoards, standardFurniture } from '../src/standard-furniture.ts'
 import { closedShapeArea, entityDraft } from '../src/draft-properties.ts'
+import { gradePercent, inspectElevation, orderedHighTrack, pierSequence, planDoubleSupports, slopePiers, supportMarks } from '../src/elevation.ts'
 
 const readRails = name => JSON.parse(readFileSync(new URL('../data/rails/'+name+'.json',import.meta.url),'utf8'))
 const tomix = readRails('tomix').map(part=>parsePart(part))
@@ -19,6 +20,94 @@ const fixtures = readRails('test').map(part=>parsePart(part))
 const find = model => tomix.find(part=>part.model===model)
 const entity = (id,part,pose=origin) => ({id,part,pose,layer:'rail',geometry:[]})
 const near = (actual,expected,tolerance=1e-6) => assert.ok(Math.abs(actual-expected)<tolerance,`${actual} ≈ ${expected}`)
+test('TOMIX pier sequence follows connected joints and survives project reload',()=>{
+  const part=find('HS280-PC(F)')
+  const a=entity('one',part),b=entity('two',part,{x:280,y:0,angle:0})
+  const connections=connectPlacement(locatedPorts(b),locatedPorts(a),new Set())
+  const project={...emptyProject(),entities:[a,b],connections}
+  assert.deepEqual(slopePiers.map(pier=>pier.body),[10,15,20,25,30,35,40,45,50,55])
+  const {chain}=orderedHighTrack(project,[a,b])
+  assert.throws(()=>pierSequence(chain,1,4,false),/あと1本/)
+  assert.throws(()=>pierSequence(chain,1,11,false),/P10/)
+  assert.throws(()=>pierSequence(chain,4,3,false),/方向/)
+  assert.equal(pierSequence(chain,1,3,true).get(a.id).startPier,'P3')
+  const level = pierSequence(chain,3,4,false)
+  assert.deepEqual(level.get(b.id),{start:28,end:28,startPier:'P4',endPier:'P4'})
+  assert.deepEqual(pierSequence(chain,3,4,true).get(a.id),level.get(b.id))
+  const changes=pierSequence(chain,1,3,false)
+  project.entities=project.entities.map(item=>({...item,elevation:changes.get(item.id)}))
+  const restored=parseProject(JSON.parse(JSON.stringify(project)))
+  assert.deepEqual(restored.entities.map(item=>item.elevation),[...changes.values()])
+  assert.deepEqual(supportMarks(restored.entities,connections).map(mark=>mark.label),['P1','P2','P3'])
+  assert.deepEqual(supportMarks(restored.entities,connections,'mm').map(mark=>mark.label),['13 mm','18 mm','23 mm'])
+  assert.equal(inspectElevation(restored).joints.length,0)
+  restored.entities[1].elevation={start:0,end:0}
+  assert.equal(inspectElevation(restored).joints.length,1)
+  assert.equal(connectPlacement(locatedPorts(restored.entities[1]),locatedPorts(restored.entities[0]),new Set()).length,0)
+  restored.entities[1].elevation.startPier='P1'
+  assert.throws(()=>parseProject(restored),/橋脚/)
+})
+test('crossing check interpolates elevation through curved high track',()=>{
+  const a={...entity('high',find('HC280-45-PC(F)')),elevation:{start:13,end:18,startPier:'P1',endPier:'P2'}}
+  const x=arcPoint(a.part.geometry[0],-67.5).x
+  const b=entity('ground',find('S280(F)'),{x,y:-50,angle:90})
+  const project={...emptyProject(),entities:[a,b]}
+  const {overlaps}=inspectElevation(project)
+  assert.equal(overlaps.length,1)
+  near(overlaps[0].at.x,x)
+  near(overlaps[0].heightA,15.5)
+  near(overlaps[0].heightB,0)
+  near(gradePercent(a),5/(70*Math.PI)*100)
+})
+test('double-track supports span both lanes and share an elevation at each joint',()=>{
+  const part=find('DS140(F)')
+  const a=entity('one',part),b=entity('two',part,{x:280,y:37,angle:180})
+  const ground=entity('under',find('S140(F)'),{x:70,y:-30,angle:90})
+  const connections=connectPlacement(locatedPorts(b),locatedPorts(a),new Set())
+  const project={...emptyProject(),entities:[a,b,ground],connections}
+  assert.equal(connections.length,2)
+  assert.throws(()=>orderedHighTrack({...project,connections:connections.slice(0,1)},[a,b]),/両方/)
+  const {chain,ends,double}=orderedHighTrack(project,[a,b])
+  assert.equal(double,true)
+  assert.deepEqual(ends[0].at,{x:0,y:18.5})
+  assert.throws(()=>planDoubleSupports(chain,5,16,5,false),/あと1本/)
+  const changes=planDoubleSupports(chain,5,12,5,false)
+  assert.deepEqual(planDoubleSupports(chain,5,12,5,true).get(a.id),{start:12,end:10,supportPlan:true})
+  project.entities=project.entities.map(item=>({...item,elevation:changes.get(item.id)}))
+  const restored=parseProject(JSON.parse(JSON.stringify(project)))
+  assert.deepEqual(locatedPorts(restored.entities[0]).map(p=>p.height),[5,10,5,10])
+  assert.deepEqual(locatedPorts(restored.entities[1]).map(p=>p.height),[12,10,12,10])
+  const checks=inspectElevation(restored)
+  assert.equal(checks.joints.length,0)
+  assert.equal(checks.overlaps.length,2)
+  for(const crossing of checks.overlaps)near(crossing.a.id===ground.id?crossing.heightB:crossing.heightA,7.5)
+  const marks=supportMarks(restored.entities,connections)
+  assert.deepEqual(marks.map(mark=>mark.label),['P1','P1','P1'])
+  assert.equal(marks[1].owners.length,2)
+  restored.entities[0].elevation.start=8
+  restored.entities[0].elevation.end=13
+  restored.entities[1].elevation.end=13
+  restored.entities[1].elevation.start=20
+  assert.deepEqual(supportMarks(restored.entities,connections).map(mark=>mark.label),['P1','P1','P2'])
+  assert.deepEqual(supportMarks(restored.entities,connections,'mm').map(mark=>mark.label),['8 mm','13 mm','20 mm'])
+})
+test('P-number planning advances one exact level when switching from double straight to curve',()=>{
+  const straight=entity('straight',find('DS280(F)'))
+  const curve=entity('curve',find('DC317-280-45(F)'),{x:280,y:0,angle:0})
+  const connections=connectPlacement(locatedPorts(curve),locatedPorts(straight),new Set())
+  const project={...emptyProject(),entities:[straight,curve],connections}
+  assert.equal(connections.length,2)
+  const {chain}=orderedHighTrack(project,project.entities)
+  const changes=pierSequence(chain,1,3,false)
+  const restored=parseProject(JSON.parse(JSON.stringify({...project,
+    entities:project.entities.map(item=>({...item,elevation:changes.get(item.id)}))})))
+  assert.deepEqual(supportMarks(restored.entities,connections).map(mark=>mark.label),['P1','P2','P3'])
+  assert.deepEqual(supportMarks(restored.entities,connections,'mm').map(mark=>mark.label),['13 mm','18 mm','23 mm'])
+  assert.equal(inspectElevation(restored).joints.length,0)
+  const reversed=pierSequence(chain,1,3,true)
+  assert.deepEqual(reversed.get(curve.id),{start:18,end:13,supportPlan:true})
+  assert.deepEqual(pierSequence(chain,1,2,false).get(curve.id),{start:18,end:18,supportPlan:true})
+})
 test('measurement snap projects to line and arc interiors and clamps to their endpoints',()=>{
   const segment=line({x:20,y:15},{x:20,y:45})
   assert.deepEqual(closestOnSegment(segment,{x:25,y:32}),{x:20,y:32})
@@ -161,6 +250,50 @@ test('verified track widths survive project snapshots and match vector output',(
   const project=parseProject({...emptyProject(),entities:[entity('legacy',legacy)]})
   assert.equal(project.entities[0].part.rail.envelope,undefined)
   assert.throws(()=>parsePart({...part,rail:{...part.rail,envelope:{width:8,source:'source'}}}),/外形幅/)
+})
+test('TOMIX elevated catalog separates bridge track and connects both routes at standard spacing',()=>{
+  const approach=entity('approach',find('DS280(F)'))
+  assert.equal(approach.part.category,'複線（高架対応）')
+  assert.equal(find('DC539-502-22.5-SL(F)').category,'複線（高架対応）')
+  for(const [model,length] of [['3051',280],['3052',280],['3053',280],['3221',560],['3222',560],['3226',280]]){
+    const part=find(model)
+    assert.equal(part.category,'高架・複線')
+    const bridge=entity('bridge',part,{x:280,y:0,angle:0})
+    const ports=locatedPorts(bridge)
+    assert.equal(ports.length,4)
+    near(distance(ports[0].at,ports[1].at),length)
+    near(distance(ports[0].at,ports[2].at),37)
+    const connections=connectPlacement(ports,locatedPorts(approach),new Set())
+    assert.deepEqual(connections.map(c=>[c.a.port,c.b.port]),[['A','B'],['C','D']])
+    assert.equal(parseProject({...emptyProject(),entities:[approach,bridge],connections}).connections.length,2)
+  }
+  assert.equal(find('HS280-PC(F)').category,'高架・単線')
+  for(const [model,radius,sweep] of [['HC391-45-PC(F)',391,45],['HC541-15-PC(F)',541,15]]){
+    const part=find(model)
+    assert.equal(part.category,'高架・単線')
+    assert.equal(part.geometry[0].radius,radius)
+    assert.equal(part.geometry[0].sweep,sweep)
+    near(distance(arcPoint(part.geometry[0],sweep-90),part.rail.ports[1].at),0)
+  }
+})
+test('bridge deck and braces are schematic marks shared by canvas and vector output',()=>{
+  const part=find('3051')
+  const legacy={...part,rail:{...part.rail,bridgeStyle:undefined}}
+  const bridge=entity('bridge',legacy,{x:12,y:18,angle:90})
+  const project=parseProject({...emptyProject(),entities:[bridge]})
+  const ports=locatedPorts(project.entities[0])
+  near(distance(ports[0].at,ports[2].at),37)
+  near(distance(ports[0].at,ports[1].at),280)
+  const [drawing]=drawings(project)
+  assert.equal(drawing.track.bridge.style,'truss')
+  assert.ok(drawing.track.bridge.detail.length>4)
+  const items=exportItems(project,undefined,true,false)
+  assert.deepEqual(items[0].shape,drawing.track.bridge.deck)
+  assert.ok(items.some(item=>item.shape.kind==='line'&&item.color==='#486375'))
+  assert.deepEqual(limits(items),drawing.bounds)
+  const [concrete]=drawings({...project,entities:[entity('concrete',find('3226'))]})
+  assert.equal(concrete.track.bridge.detail.length,0)
+  assert.throws(()=>parsePart({...part,rail:{...part.rail,bridgeStyle:'unknown'}}),/橋の表示形式/)
 })
 test('additional TOMIX curves, turnout and crossings preserve separate routes and published dimensions',()=>{
   for(const [model,radius,sweep] of [['C541-7.5-PC(F)',541,7.5],['C140-30-WT-S(F)',140,30],

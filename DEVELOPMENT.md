@@ -157,3 +157,21 @@ TOMIXライブラリの更新後、Windowsで `npm.cmd test`（24件）と `npm.
 
 配置済み図形の移動スナップ追加後、Windowsで `npm.cmd test`（25件）と `npm.cmd run build` を実行しました。ヘッドレスChromeの `node .check/furniture-alignment.mjs` で長机の内側からのドラッグと基準点からの移動、ボードの辺へのスナップ、ガイド、Undo、スナップ無効時の自由移動を確認しました。`node .check/drag-connected-final.mjs` では既存のレール接続を保った移動を確認しました。他ブラウザと実機タッチ操作は未検証です。
 
+## 高架と橋脚
+
+- [PC勾配橋脚 3234](https://www.tomytec.co.jp/tomix/products/n/3234.html)のP1〜P10は本体10〜55 mmで5 mm刻み。[TOMIX公式レイアウターの高架橋解説](https://layouter.tomytec.co.jp/manual/startup/tuto3/index.html)に従い、継ぎ目に橋脚を置き、カップリング3 mmを加えた13〜58 mmを取付面として扱う。
+- 水平用は [P4 3236](https://www.tomytec.co.jp/tomix/products/n/3236.html) と [P10 3235](https://www.tomytec.co.jp/tomix/products/n/3235.html) を選べる。地上からの立ち上がりに使う [ステップ 3020](https://www.tomytec.co.jp/tomix/products/n/3020.html) は寸法未確認のため形状を作っていない。複線は高さを手入力でき、ビームなど別の取付部品は手配時に確認する。
+- 高さと橋脚IDは図面JSONの配置ごとに保存する。従来の図面は高さ0 mmで開く。平面図の線路位置は維持し、Canvasに高架・勾配と橋脚番号を表示する。交差の判定は中心線と取付面の高さを基準とする。PDF・SVGの高架色と橋脚番号、橋桁・車両のクリアランス判定は未実装。
+- Windowsで `npm test`（27件）、`npm run build`、Viteを起動したChromeで図面読込、連番配置、高さ差表示、JSON保存、Undoを確認。実物での組み立て、タッチ端末とSafari・Firefoxでの今回の機能確認は未実施。
+- 目標高さによる自動配置は `npm.cmd test`（27件）、`npm.cmd run build`、Windows版Chromeで確認。P2に達した先が水平になること、距離が足りない場合に不足本数が表示されること、保存とUndoを検証した。
+
+### 高架レールの標準部品
+
+- [TOMIXレール規格図 p.1](https://www.tomytec.co.jp/tomix/nyumon/tomixrail/img/tomixrail_standard.pdf#page=1) と [複線立体交差セット 91074](https://www.tomytec.co.jp/tomix/products/n/91074.html) に基づき、複線トラス鉄橋3051〜3053と複線コンクリート橋3226を長さ280 mm、複線曲弦大トラス鉄橋3221・3222を長さ560 mmで登録。標準複線中心間隔37 mmを用いる。橋桁の外形寸法は未確認で、図面は軌道中心線を基準とした模式表示。
+- 高架橋付PC曲線 [HC391-45-PC(F)](https://www.tomytec.co.jp/tomix/products/n/1875.html) と [HC541-15-PC(F)](https://www.tomytec.co.jp/tomix/products/n/1876.html) を追加。DS・DC系は「複線（高架対応）」から選択できる。
+- Windowsで `npm.cmd test`（28件）、`npm.cmd run build`、Chromeで3カテゴリの表示、複線橋6種のプレビュー、3051の配置とJSON保存を確認。現物の組み立てと他ブラウザ・タッチ端末は未検証。
+- 複線橋6種の平面表示では、描画用の床版・側桁を追加し、トラス鉄橋には斜材の模様を描く。部品一覧、配置プレビュー、作図画面、PDF・SVGで共通の幾何を使用する。模様と橋桁幅は識別用の模式表現。線路の中心線、接続端点、複線間隔の定義はそのまま使用する。Windowsの `npm.cmd test`（29件）、`npm.cmd run build`、Chromeでプレビュー・配置・JSON保存を確認。
+- DS・DC系の複線橋脚計画は、2本の線路が同じ継ぎ目に接続したことを確認し、両線に同じ高さを設定する。橋脚位置は継ぎ目の中央に1か所だけ表示する。[TOMIX 3044](https://www.tomytec.co.jp/tomix/products/n/3044.html)はDS〜D9のセットで、複線スラブ用のカップリングは別売。公式製品情報では取付面の各高さを確認できなかったため、CADの割り当ては設計上の必要高さまで。型番・番号への変換と中間支持は未実装。Windowsで `npm.cmd test`（30件）、`npm.cmd run build`、ChromeでDS280の自動配置、保存、Undo、交差チェックを確認。
+- 複線の目標高さには単線PC橋脚P1〜P10の取付面高さを選択できる。WindowsのChromeでDS280のP1相当（13 mm）の反映と保存、選択した区間が短い場合の不足本数表示を確認。
+- 橋脚ラベルは既定でP番号のみを表示する。規格高さに一致しない値には、最も近いP番号を使用する。位置と高さの保存値は表示設定から独立。Windowsで `npm.cmd test`（30件）、`npm.cmd run build`、Chromeで途中のラベルを含むP表記とmm表記の切り替え、設定の保存を確認。
+- 複線のP番号による自動配置は開始・目標の両端をP番号で受け、継ぎ目ごとに規格高さを1段上げる。任意のmm指定は別の入力モードで扱う。Windowsで `npm.cmd test`（31件）、`npm.cmd run build`、ChromeでDS280とDC317・280をつないだ区間のP1→P2→P3、mm表示、保存、Undoを確認。

@@ -80,7 +80,7 @@ export function checkTrack(ports: LocatedPort[],connections: Connection[],entiti
   for(const port of unused){
     if(!port.standard)continue
     const nearby=index.near(port.at,gapLimit).flatMap(other=>{
-      if(!compatible(port,other))return []
+      if(!compatible(port,other)||!sameHeight(port,other))return []
       const residual=errors(port,other)
       return residual.angle<=angleLimit?[{port:other,...residual}]:[]
     })
@@ -136,6 +136,7 @@ export function snapTargets(ports: LocatedPort[], occupied: Set<string>, local: 
   return candidates.map(c=>c.port)
 }
 export type MoveSnap = { source: LocatedPort; target: LocatedPort; pose: Pose }
+const sameHeight=(a:LocatedPort,b:LocatedPort)=>Math.abs(a.height-b.height)<=positionTolerance
 export function snapMovedPorts(sources: LocatedPort[], near: (at: Point,radius: number)=>LocatedPort[],
   occupied: ReadonlySet<string>, moving: ReadonlySet<string>, delta: Point, zoom: number, held?: MoveSnap): MoveSnap|undefined {
   let best: {source: LocatedPort; target: LocatedPort; priority: number; angle: number}|undefined
@@ -143,7 +144,7 @@ export function snapMovedPorts(sources: LocatedPort[], near: (at: Point,radius: 
     if(!source.standard||occupied.has(portKey(source)))continue
     const at=add(source.at,delta)
     for(const target of near(at,snapReleasePixels/zoom)){
-      if(moving.has(target.entity)||occupied.has(portKey(target))||!compatible(source,target))continue
+      if(moving.has(target.entity)||occupied.has(portKey(target))||!compatible(source,target)||!sameHeight(source,target))continue
       const previous=source===held?.source&&target===held.target
       const pixels=distance(at,target.at)*zoom
       if(pixels>(previous?snapReleasePixels:snapCapturePixels))continue
@@ -167,11 +168,11 @@ export function connectPlacement(ports: LocatedPort[], targets: LocatedPort[], o
   if(preferred){
     const a=ports.find(p=>p.id===preferred.source&&(preferred.sourceEntity===undefined||p.entity===preferred.sourceEntity))
     const b=targets.find(p=>portKey(p)===preferred.target)
-    if(a && b && !used.has(portKey(a)) && !used.has(portKey(b)) && aligned(a,b))connect(a,b)
+    if(a && b && !used.has(portKey(a)) && !used.has(portKey(b)) && sameHeight(a,b) && aligned(a,b))connect(a,b)
   }
   for(const port of ports){
     if(used.has(portKey(port)))continue
-    const match=targets.find(p=>!used.has(portKey(p)) && aligned(port,p))
+    const match=targets.find(p=>!used.has(portKey(p)) && sameHeight(port,p) && aligned(port,p))
     if(match)connect(port,match)
   }
   return connections

@@ -13,9 +13,15 @@ export function exportItems(project:Project, ids?:Set<string>, annotations=true,
   const visible=drawings(project).filter(d=>!ids||ids.has(d.entity.id))
   const outlines:ExportItem[]=[], beds:ExportItem[]=[], sleepers:ExportItem[]=[], rails:ExportItem[]=[]
   const general:ExportItem[]=[], marks:ExportItem[]=[], text:ExportItem[]=[]
+  const bridgeDecks:ExportItem[]=[]
   for(const {track,items,entity} of visible){
     if(track){
       const {width}=track
+      const bridge=track.bridge
+      if(bridge){
+        bridgeDecks.push({shape:bridge.deck,color:'#c5cfd4',width:bridge.width})
+        for(const shape of [...bridge.edge,...bridge.detail])rails.push({shape,color:'#486375',width:.9})
+      }
       for(const shape of track.center){
         outlines.push({shape,color:'#78858c',width})
         beds.push({shape,color:'#dce2e5',width:width*.88})
@@ -23,7 +29,8 @@ export function exportItems(project:Project, ids?:Set<string>, annotations=true,
       forEachSleeper(track,(a,b)=>sleepers.push({shape:line(a,b),color:'#879399',width:track.gauge*.13}))
       for(const shape of track.rails)rails.push({shape,color:'#26323a',width:track.gauge*.095})
       const model=entity.part?.model.trim()
-      if(labels&&model&&track.center.length)text.push({shape:railLabel(track.center,track.gauge,width,model),color:'#123c57'})
+      if(labels&&model&&track.center.length)text.push({shape:railLabel(bridge?[bridge.deck]:track.center,
+        track.gauge,bridge?.width??width,model),color:'#123c57'})
     } else for(const item of items){
       const parts=item.kind==='dimension'?(annotations?dimensionParts(item):[]):
         item.kind==='text'&&!annotations?[]:[item]
@@ -33,7 +40,7 @@ export function exportItems(project:Project, ids?:Set<string>, annotations=true,
   if(joints) for(const shape of jointLines(project.connections,visible.flatMap(d=>locatedPorts(d.entity))))
     marks.push({shape,color:'#26323a',width:.45})
   // Furniture and building edges stay visible where they overlap the track footprint.
-  return [...outlines,...beds,...sleepers,...rails,...marks,...general,...text]
+  return [...bridgeDecks,...outlines,...beds,...sleepers,...rails,...marks,...general,...text]
 }
 function railLabel(center:(Extract<Primitive,{kind:'line'}>|Arc)[],gauge:number,width:number,model:string):Primitive {
   const length=(p:typeof center[number])=>p.kind==='line'?distance(p.a,p.b):p.radius*Math.abs(radians(p.sweep))

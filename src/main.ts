@@ -2,7 +2,7 @@ import { add, alignMove, alignmentGuides, angleError, arcIntersections, arcPoint
   rectangleCorners, scale, sub, transform, wrap,
   type Bounds, type MoveGeometry, type Point, type Pose, type Primitive } from './geometry.ts'
 import { Surface, fit, overlap, type Drawing } from './canvas.ts'
-import { History, emptyProject, locatedPorts, origin, primitives, uid, type Entity, type LocatedPort, type Part, type Project } from './model.ts'
+import { History, emptyProject, locatedPorts, origin, primitives, uid, type Entity, type LocatedPort, type Part, type Project, type RailElevation } from './model.ts'
 import { checkTrack, compatible, connectedPartIds, connectPlacement, errors, mate, placePortAt, portKey, retainedConnections,
   positionTolerance, snapMovedPorts, snapReleasePixels, snapTargets, type MoveSnap } from './rails.ts'
 import { parseProject } from './validation.ts'
@@ -11,6 +11,7 @@ import { button, choices, decorateButton, dialog, element, field, input, numeric
 import { PartLibrary } from './library.ts'
 import { exportDialog, partsDialog } from './export-ui.ts'
 import { closedShapeArea, draftProperties, entityDraft, newDraft } from './draft-properties.ts'
+import { assignPierSequence, editElevation, elevationDescription, showElevationCheck } from './elevation-ui.ts'
 
 const canvas=document.querySelector<HTMLCanvasElement>('#drawing')!
 const toolbar=document.querySelector<HTMLElement>('#toolbar')!
@@ -20,6 +21,10 @@ const status=document.querySelector<HTMLOutputElement>('#status')!
 const trackCheckStatus=document.querySelector<HTMLOutputElement>('#track-check')!
 const coords=document.querySelector<HTMLOutputElement>('#coords')!
 const surface=new Surface(canvas,document.querySelector<HTMLCanvasElement>('#drawing-base')!)
+const supportLabelPreference='easyrailcad.supportLabelMode'
+try {
+  if(localStorage.getItem(supportLabelPreference)==='mm')surface.setSupportLabelMode('mm')
+} catch { /* The default remains available if browser storage is blocked. */ }
 const drawingTools=[['select','選択'],['point','点'],['line','線分'],['polyline','ポリライン'],['rect','長方形'],
   ['circle','円'],['arc','円弧'],['text','文字'],['dimension','寸法線']] as const
 const tools=[...drawingTools,['measure','距離測定'],['measureAngle','角度測定']] as const
@@ -103,7 +108,7 @@ function cancel() {
 function choosePart(value:Part,preferredLayer?:string) {
   cancel();setWorkspace(value.rail?'rail':'draw');part=value;portIndex=0
   reverseButton.disabled=!value.rail
-  surface.previewRail=value.rail
+  surface.previewRail=value.rail?value:undefined
   if(matchMedia('(max-width:850px)').matches){
     libraryPanel.hidden=true
     libraryToggle.setAttribute('aria-pressed','false')
@@ -128,6 +133,8 @@ function setWorkspace(next:Workspace) {
 function addEntity(geometry:Primitive[],pose=origin,definition?:Part,preferred?:string) {
   if(layer().locked||!layer().visible) throw new Error('表示されているロック解除済みレイヤーを選択してください')
   const entity:Entity={id:uid(),layer:layerId,pose,geometry,part:definition?structuredClone(definition):undefined}
+  const height=definition?.rail&&preferred?surface.ports.find(port=>portKey(port)===preferred)?.height:undefined
+  if(height)entity.elevation={start:height,end:height}
   const ports=locatedPorts(entity)
   const links=connectPlacement(ports,surface.ports,surface.occupied,
     preferred&&ports[portIndex]?{source:ports[portIndex].id,target:preferred}:undefined)
@@ -199,10 +206,10 @@ function placement(at:Point) {
       const pose=mate(target,local)
       surface.mark=target.at
       surface.connectionCandidates=candidates.slice(1).map(p=>p.at)
-      const placed=locatedPorts({id:'',geometry:[],layer:layerId,pose,part})
+      const placed=locatedPorts({id:'',geometry:[],layer:layerId,pose,part,elevation:{start:target.height,end:target.height}})
       let gap:ReturnType<typeof errors>|undefined
       for(const p of placed)if(p.id!==local.id)for(const q of surface.portsNear(p.at,gapRadius)){
-        if(q===target||!compatible(p,q)||surface.occupied.has(portKey(q)))continue
+        if(q===target||Math.abs(p.height-q.height)>positionTolerance||!compatible(p,q)||surface.occupied.has(portKey(q)))continue
         const error=errors(p,q)
         if(error.distance<=gapRadius && (!gap||error.distance<gap.distance))gap=error
       }
@@ -350,8 +357,12 @@ function preview(at:Point) {
   surface.request()
 }
 function drawingAt(at:Point) {
-  let match=surface.items.findLast(item=>!item.layer.locked &&
-    item.items.some(p=>hit(p,at,Math.max(6/surface.view.zoom,(item.track?.width??0)/2))))
+  let match=surface.items.findLast(item=>{
+    if(item.layer.locked)return false
+    const bridge=item.track?.bridge
+    if(bridge&&overlap(item.bounds,{min:at,max:at})&&hit(bridge.deck,at,bridge.width/2))return true
+    return item.items.some(p=>hit(p,at,Math.max(6/surface.view.zoom,(item.track?.width??0)/2)))
+  })
   if(!match&&workspace==='draw'){
     let smallest=Infinity
     for(const item of surface.items){
@@ -684,6 +695,17 @@ function editPartGeometry() {
   commit({...project(),entities:project().entities.flatMap(e=>e===entity?shapes:[e])})
   report('部品を図形に分解しました。編集後は部品登録から保存できます')
 }
+const editableRails=()=>selection().filter(entity=>entity.part?.rail&&editable(entity))
+function applyElevation(changes:Map<string,RailElevation>) {
+  const current=project()
+  commit({...current,entities:current.entities.map(entity=>{
+    const elevation=changes.get(entity.id)
+    return elevation&&editable(entity)?{...entity,elevation}:entity
+  })})
+  report(`高さ・橋脚を更新 · ${changes.size}本`)
+}
+const heightButton=()=>decorateButton(button('高さ・橋脚',()=>safely(()=>editElevation(editableRails(),applyElevation))),'elevation',true)
+
 function renderProperties() {
   draftFields=undefined
   const layerOptions=project().layers.map(l=>[l.id,l.name] as [string,string])
@@ -719,6 +741,10 @@ function renderProperties() {
       })
       properties.append(editor.form)
     }
+  }
+  if(rail?.rail){
+    properties.append(element('p',elevationDescription(items[0])))
+    if(editable(items[0]))properties.append(heightButton())
   }
   if(rail){
     const label=rail.model&&!rail.name.includes(rail.model)?`${rail.name} ${rail.model}`:rail.name
@@ -852,6 +878,16 @@ function toggle(text:string,action:(enabled:boolean)=>void,enabled=false) {
   const node=button(text,()=>{enabled=!enabled;node.setAttribute('aria-pressed',String(enabled));action(enabled)})
   node.setAttribute('aria-pressed',String(enabled));return node
 }
+function displayDialog() {
+  const format=choices([['p','P番号'],['mm','高さ (mm)']],surface.supportLabelMode)
+  dialog('表示設定',[field('橋脚ラベル',format),
+    element('p','規格高さと一致しない場合は、最も近いP番号を表示します。')],()=>{
+    const mode=format.value==='mm'?'mm':'p'
+    surface.setSupportLabelMode(mode)
+    try { localStorage.setItem(supportLabelPreference,mode) }
+    catch { report('橋脚ラベルを変更しました。ブラウザに表示設定を保存できませんでした。') }
+  })
+}
 function snapDialog() {
   const names={grid:'グリッド (10 mm)',end:'端点',mid:'中点',center:'中心',cross:'線分交点',port:'レール端点',
     onGeometry:'線分・円弧上の点（測定）'}
@@ -964,12 +1000,16 @@ toolbar.append(
     decorateButton(button('部品表',()=>partsDialog(project())),'parts',true)),
   toolbarGroup('履歴',decorateButton(button('元に戻す',undo),'undo'),decorateButton(button('やり直す',redo),'redo')),
   railTools,drawTools,drawActions,
+  toolbarGroup('高架と橋脚',heightButton(),
+    decorateButton(button('橋脚を自動配置',()=>safely(()=>assignPierSequence(project(),editableRails(),applyElevation))),'piers'),
+    decorateButton(button('立体交差チェック',()=>showElevationCheck(project())),'crossing')),
   toolbarGroup('測定',measureDistance,measureAngle,perpendicular),
   toolbarGroup('表示',decorateButton(button('全体表示',()=>zoomFit()),'fit'),
     decorateButton(button('選択表示',()=>zoomFit(true)),'fitSelection'),
     decorateButton(toggle('グリッド',value=>{surface.grid=value;surface.request()},true),'grid'),
     decorateButton(toggle('継ぎ目',value=>{surface.showJoints=value;surface.request()},true),'seams'),
-    decorateButton(toggle('未接続端点',value=>{surface.showPorts=value;surface.request()}),'endpoints'),trackCheckButton),
+    decorateButton(toggle('未接続端点',value=>{surface.showPorts=value;surface.request()}),'endpoints'),trackCheckButton,
+    decorateButton(button('表示設定',displayDialog),'options')),
   toolbarGroup('スナップ・補助',decorateButton(toggle('スナップ',value=>{snapOn=value;preview(cursor)},true),'snap'),
     decorateButton(button('スナップ設定',snapDialog),'options'),
     decorateButton(toggle('整列ガイド',value=>{alignParts=value;preview(cursor);if(!part)report(value?'整列ガイド有効。部品の配置時に表示します':'整列ガイド無効')}),'align'),
